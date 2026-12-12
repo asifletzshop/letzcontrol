@@ -74,7 +74,7 @@ window.MailView = (() => {
 
   function domainDatalist(id, sites) {
     const dl = ui.el('datalist', { id });
-    for (const s of sites) dl.appendChild(ui.el('option', { value: s.domain }));
+    for (const s of Array.isArray(sites) ? sites : []) dl.appendChild(ui.el('option', { value: s.domain }));
     return dl;
   }
 
@@ -501,7 +501,7 @@ window.MailView = (() => {
           ui.el('span', { class: 'spacer' }),
           readinessBadge(domain));
         group.appendChild(head);
-        group.appendChild(mailboxTable(root, me, list, webmailUrl));
+        group.appendChild(mailboxTable(root, me, list, webmailUrl, sites));
         box.appendChild(group);
       }
     };
@@ -532,7 +532,7 @@ window.MailView = (() => {
     return badge;
   }
 
-  function mailboxTable(root, me, list, webmailUrl) {
+  function mailboxTable(root, me, list, webmailUrl, sites) {
     const rows = list.map((mb) => ui.el('tr', {},
       ui.el('td', { class: 'mono' }, mb.username),
       ui.el('td', { class: 'text-dim' }, new Date(mb.created_at).toLocaleDateString()),
@@ -548,7 +548,7 @@ window.MailView = (() => {
           title: `Open ${mb.username} in webmail`
         }, '🌐 Webmail ↗') : null,
         webmailUrl ? ' ' : '',
-        ui.el('button', { class: 'btn btn-sm', onclick: () => mailboxModal(root, me, mb) }, '🔑 Password'), ' ',
+        ui.el('button', { class: 'btn btn-sm', onclick: () => mailboxModal(root, me, mb, sites) }, '🔑 Password'), ' ',
         copyButton(mb.username),
         ' ',
         ui.el('button', {
