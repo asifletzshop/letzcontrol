@@ -39,6 +39,7 @@ const settings = require('./lib/settings');
 const panelsettings = require('./lib/panelsettings');
 const updates = require('./lib/updates');
 const nodeapps = require('./lib/nodeapps');
+const backup = require('./lib/backup');
 
 users.ensureSeedPlans();
 users.ensureAdmin();
@@ -270,6 +271,7 @@ app.use('/api/settings', requireAuth, settings.router);
 app.use('/api/settings', requireAuth, panelsettings.router);
 app.use('/api/updates', requireAuth, updates.router);
 app.use('/api/node-apps', requireAuth, nodeapps.router);
+app.use('/api/backup', requireAuth, backup.router);
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, name: 'letzControl' }));
 
