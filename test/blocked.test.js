@@ -198,6 +198,23 @@ test('the nginx placeholder is replaced too - but only when it is the distro one
   assert.doesNotMatch(read(path.join(dir, 'index.nginx-debian.html')), /Welcome to nginx!/);
 });
 
+test('an older version of our own placeholder is upgraded, not left behind', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'letzdefault-'));
+  /* The first release of this page drew its icon as an emoji, which is a
+   * tofu box without an emoji font. Such a file is neither the distro's
+   * placeholder nor absent - it must still be replaced, or the box keeps
+   * serving the old version forever. */
+  const old = '<html><head><title>No website configured here</title></head>' +
+    '<body><div>&#127760;</div><h1>No website configured here</h1>' +
+    '<p class="brand">Served by letzControl</p></body></html>';
+  fs.writeFileSync(path.join(dir, 'index.html'), old);
+
+  assert.deepEqual(await sites.ensureDefaultPage(dir), ['index.html']);
+  const page = read(path.join(dir, 'index.html'));
+  assert.doesNotMatch(page, /&#127760;/, 'the old emoji icon is gone');
+  assert.match(page, /<svg/, 'the SVG icon replaced it');
+});
+
 test('a page the operator wrote themselves is left alone', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'letzdefault-'));
   const own = '<html><body><h1>Our own coming-soon page</h1></body></html>';
