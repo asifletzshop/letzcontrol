@@ -47,6 +47,26 @@ users.ensureAdmin();
  * regenerate a vhost from config and repoint one app at another. */
 sites.migrateAppPorts().catch((e) => console.error('[letzControl] app port migration:', e.message));
 
+/* A BLOCKED site is served a 403 notice from its own vhost, and a request
+ * with no vhost at all (bare IP, unknown host) must not show the distro's
+ * stock Apache/nginx placeholder either. Do both once at start: rewrite any
+ * blocked vhost written before the notice format existed, and replace the
+ * placeholder pages - but only rewrite what actually differs, so a start
+ * with nothing to do neither touches files nor reloads nginx. */
+sites.syncBlockedVhosts()
+  .then(async (changed) => {
+    if (!changed) return;
+    const check = await run('nginx -t');
+    if (check.ok) await run('systemctl reload nginx');
+    else console.error('[letzControl] blocked-site notices were written but nginx refused them:', check.stderr);
+  })
+  .catch((e) => console.error('[letzControl] blocked vhost sync:', e.message));
+sites.ensureDefaultPage()
+  .then((written) => {
+    if (written.length) console.log(`[letzControl] replaced stock placeholder page(s): ${written.join(', ')}`);
+  })
+  .catch((e) => console.error('[letzControl] default page:', e.message));
+
 /* Who may use the webmail is carried in config.json but enforced by a line
  * in the webmail's own nginx vhost, which the installer wrote by hand. Bring
  * the two back into step on every start, so a change made while the panel

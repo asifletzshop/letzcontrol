@@ -41,7 +41,18 @@ const defaults = {
   },
 
   // Config locations (Debian/Ubuntu layout)
-  nginx: { confDir: '/etc/nginx' },
+  // snakeoil = the distro's self-signed certificate. A BLOCKED site still gets
+  // a 443 server block so nginx can answer https for it (with this certificate
+  // when the site has no real one) - without it, an https request for a blocked
+  // domain matches no server_name and nginx answers from the first server on
+  // 443, which is ANOTHER site's vhost and certificate.
+  nginx: {
+    confDir: '/etc/nginx',
+    snakeoil: {
+      cert: '/etc/ssl/certs/ssl-cert-snakeoil.pem',
+      key: '/etc/ssl/private/ssl-cert-snakeoil.key'
+    }
+  },
   apache: { confDir: '/etc/apache2' },
   openlitespeed: { root: '/usr/local/lsws' },
 
