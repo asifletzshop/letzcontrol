@@ -50,10 +50,11 @@ sites.migrateAppPorts().catch((e) => console.error('[letzControl] app port migra
 /* A BLOCKED site is served a 403 notice from its own vhost, a request with
  * no vhost at all (bare IP, unknown host) must not show the distro's stock
  * Apache/nginx placeholder, HTTPS for a hostname with no vhost of its own
- * must not answer with somebody else's website, and vhosts written by an
- * older panel are brought up to the current format. All of it once at start
- * - rewriting only what actually differs, so a start with nothing to do
- * neither touches files nor reloads nginx. */
+ * must not answer with somebody else's website, and a site whose vhost or
+ * sites-enabled link is MISSING gets one. All of it once at start - and
+ * never by rewriting vhost content that is already on disk: a file there may
+ * be hand-written or owned by an app's deploy script, and clobbering it with
+ * the current template took rozanabill.info down (see syncVhosts). */
 Promise.all([sites.syncVhosts(), sites.ensureHttpsDefault()])
   .then(async ([rewritten, httpsDefault]) => {
     if (!rewritten && !httpsDefault) return;
