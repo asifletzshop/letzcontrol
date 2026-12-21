@@ -49,16 +49,28 @@ sites.migrateAppPorts().catch((e) => console.error('[letzControl] app port migra
 
 /* A BLOCKED site is served a 403 notice from its own vhost, a request with
  * no vhost at all (bare IP, unknown host) must not show the distro's stock
- * Apache/nginx placeholder, and HTTPS for a hostname with no vhost of its
- * own must not answer with somebody else's website. Do all of it once at
- * start - rewriting only what actually differs, so a start with nothing to
- * do neither touches files nor reloads nginx. */
-Promise.all([sites.syncBlockedVhosts(), sites.ensureHttpsDefault()])
+ * Apache/nginx placeholder, HTTPS for a hostname with no vhost of its own
+ * must not answer with somebody else's website, and vhosts written by an
+ * older panel are brought up to the current format. All of it once at start
+ * - rewriting only what actually differs, so a start with nothing to do
+ * neither touches files nor reloads nginx. */
+Promise.all([sites.syncVhosts(), sites.ensureHttpsDefault()])
   .then(async ([rewritten, httpsDefault]) => {
     if (!rewritten && !httpsDefault) return;
-    const check = await run('nginx -t');
+    let check = await run('nginx -t');
+    if (!check.ok && httpsDefault) {
+      /* The catch-all is the likely culprit - a conflict the scan did not
+       * predict. Withdraw it and test again: leaving a file in place that
+       * nginx refuses would break every reload from here on, and the
+       * catch-all is a nicety, not a reason to take the box down. */
+      await sites.ensureHttpsDefault({ withdraw: true });
+      check = await run('nginx -t');
+      if (check.ok) await run('systemctl reload nginx');
+      else console.error('[letzControl] vhost notices were written but nginx refused them:', check.stderr);
+      return;
+    }
     if (check.ok) await run('systemctl reload nginx');
-    else console.error('[letzControl] notice vhosts were written but nginx refused them:', check.stderr);
+    else console.error('[letzControl] vhost notices were written but nginx refused them:', check.stderr);
   })
   .catch((e) => console.error('[letzControl] vhost notice sync:', e.message));
 sites.ensureDefaultPage()

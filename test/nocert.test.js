@@ -138,3 +138,21 @@ test('a default_server somebody else already owns is left alone', async () => {
       'the panel stays out of the way rather than breaking nginx -t');
   });
 });
+
+test('a commented-out default_server is not a conflict', async () => {
+  const snake = fakeSnakeoil();
+  await withConfDir({ snakeoil: snake }, async ({ paths }) => {
+    /* Exactly what the distro ships in sites-enabled/default: the 443 line
+     * is present but commented out, so nginx never loads it. Matching
+     * inside that comment made the panel withdraw its own catch-all on
+     * every start, and the https fall-through hole stayed open. */
+    fs.mkdirSync(paths.enabled, { recursive: true });
+    fs.writeFileSync(path.join(paths.enabled, 'default'),
+      'server {\n    listen 80 default_server;\n' +
+      '    # listen 443 ssl default_server;\n' +
+      '    server_name _;\n    root /var/www/html;\n}\n');
+
+    assert.equal(await sites.ensureHttpsDefault(), true, 'the panel still owns 443');
+    assert.ok(fs.existsSync(path.join(paths.avail, 'letzcontrol-ssl-default.conf')));
+  });
+});
