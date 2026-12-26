@@ -54,9 +54,19 @@ sites.migrateAppPorts().catch((e) => console.error('[letzControl] app port migra
  * never by rewriting vhost content that is already on disk: a file there may
  * be hand-written or owned by an app's deploy script, and clobbering it with
  * the current template took rozanabill.info down (see syncVhosts). */
-Promise.all([sites.syncVhosts(), sites.ensureHttpsDefault()])
+const vhostSync = Promise.all([sites.syncVhosts(), sites.ensureHttpsDefault()])
   .then(async ([rewritten, httpsDefault]) => {
-    if (!rewritten && !httpsDefault) return;
+    /* The /webmail alias, into vhosts written before it existed - after the
+     * sync above, so a vhost the sync just created already carries it and is
+     * skipped. It validates its own output and puts every file back if nginx
+     * refuses, so a bad insert cannot reach the reload below. */
+    let alias = 0;
+    try {
+      alias = await sites.syncWebmailAlias();
+    } catch (e) {
+      console.error('[letzControl] /webmail alias:', e.message);
+    }
+    if (!rewritten && !httpsDefault && !alias) return;
     let check = await run('nginx -t');
     if (!check.ok && httpsDefault) {
       /* The catch-all is the likely culprit - a conflict the scan did not
@@ -73,6 +83,35 @@ Promise.all([sites.syncVhosts(), sites.ensureHttpsDefault()])
     else console.error('[letzControl] vhost notices were written but nginx refused them:', check.stderr);
   })
   .catch((e) => console.error('[letzControl] vhost notice sync:', e.message));
+
+/* mail.<domain> - the name people actually type for the webmail. After the
+ * sync above rather than alongside it: both write nginx configuration and
+ * reload, and running them together would race over the same files.
+ *
+ * Idempotent, so a normal start changes nothing. A certificate is only
+ * attempted for a name that already resolves here - otherwise the attempt
+ * would fail on every start - and one that does not is reported once, with
+ * the record to add, instead of being retried in to the log for ever. */
+vhostSync
+  .then(() => mail.ensureMailHostnames())
+  .then(async (r) => {
+    for (const p of r.problems) console.warn('[letzControl] mail hostname:', p);
+    /* A certificate issued above flips the site alias from the webmail's own
+     * port to mail.<domain>, so the site vhosts are refreshed to match -
+     * otherwise they would keep pointing at the fallback for ever. */
+    let alias = 0;
+    if (r.changed) {
+      try {
+        alias = await sites.syncWebmailAlias();
+      } catch (e) {
+        console.error('[letzControl] /webmail alias:', e.message);
+      }
+    }
+    if (!r.changed && !alias) return;
+    const reload = await run('systemctl reload nginx');
+    if (!reload.ok) console.error('[letzControl] mail hostname vhosts need an nginx reload:', reload.stderr);
+  })
+  .catch((e) => console.error('[letzControl] mail hostname sync:', e.message));
 sites.ensureDefaultPage()
   .then((written) => {
     if (written.length) console.log(`[letzControl] replaced stock placeholder page(s): ${written.join(', ')}`);
