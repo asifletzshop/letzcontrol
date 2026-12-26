@@ -228,7 +228,18 @@ app.use((req, res, next) => {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
-  res.setHeader('X-Frame-Options', 'DENY');
+  /* Clickjacking protection. The webmail's superadmin view frames THIS
+   * panel from the same host on a different port, which the old
+   * X-Frame-Options: DENY blocked outright. CSP frame-ancestors with a
+   * port-less host-source matches any port on this host - so the webmail
+   * (and loopback tooling) may embed the panel while every other site on
+   * the internet still cannot. */
+  const frameHost = String(req.headers.host || '').split(':')[0];
+  const sameHost = frameHost ? ` http://${frameHost} https://${frameHost}` : '';
+  res.setHeader(
+    'Content-Security-Policy',
+    `frame-ancestors 'self'${sameHost} http://127.0.0.1 http://localhost`
+  );
   next();
 });
 
