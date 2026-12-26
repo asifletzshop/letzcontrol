@@ -493,7 +493,12 @@ window.MailView = (() => {
           password: pwIn.value
         });
         m.close();
-        ui.toast(`${r.address} saved`);
+        /* `webmail: false` means the webmail was unreachable or not
+         * configured - the address is still good and the account is made
+         * on that person's first sign-in, so say so rather than fail. */
+        ui.toast(r.webmail === false
+          ? `${r.address} saved - webmail account will be made on first sign-in`
+          : `${r.address} saved - webmail account ready`);
         load(root, me);
       } catch (e) {
         ui.toast(e.message, true);

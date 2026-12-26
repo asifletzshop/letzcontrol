@@ -29,7 +29,6 @@ window.WebmailAdminView = (() => {
               sections, served inside this page through the panel's signed handoff. No second password.</p>
             </div>
             <div class="webmail-admin-actions">
-              <a class="btn" href="/api/mail/webmail/link?to=admin" target="_blank" rel="noopener">Open in a new tab</a>
               <button class="btn" type="button" id="webmailAdminReload">Reload</button>
             </div>
           </div>
