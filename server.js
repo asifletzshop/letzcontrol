@@ -203,16 +203,22 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   /* Clickjacking protection. The webmail's superadmin view frames THIS
-   * panel from the same host on a different port, which the old
-   * X-Frame-Options: DENY blocked outright. CSP frame-ancestors with a
-   * port-less host-source matches any port on this host - so the webmail
-   * (and loopback tooling) may embed the panel while every other site on
-   * the internet still cannot. */
+   * panel from the same host on a different port, so the panel's own
+   * address (any scheme) and the webmail's port are allowed - written
+   * with EXPLICIT ports, because Chrome does not extend a port-less
+   * host-source to a non-default port: a bare http://<host> refused the
+   * webmail on :2090 with ERR_BLOCKED_BY_RESPONSE (reproduced in a real
+   * browser). Loopback is allowed too, for tunnel access to both. Every
+   * other site on the internet still cannot embed the panel. */
   const frameHost = String(req.headers.host || '').split(':')[0];
-  const sameHost = frameHost ? ` http://${frameHost} https://${frameHost}` : '';
+  const wlPort = (config.ports && config.ports.letzmail) || 2090;
+  const sameHost = frameHost
+    ? ` http://${frameHost} https://${frameHost} http://${frameHost}:${wlPort}`
+    : '';
+  const loopback = ` http://127.0.0.1 http://127.0.0.1:${wlPort} http://localhost http://localhost:${wlPort}`;
   res.setHeader(
     'Content-Security-Policy',
-    `frame-ancestors 'self'${sameHost} http://127.0.0.1 http://localhost`
+    `frame-ancestors 'self'${sameHost}${loopback}`
   );
   next();
 });
