@@ -33,7 +33,7 @@ window.WebmailAdminView = (() => {
               <button class="btn" type="button" id="webmailAdminReload">Reload</button>
             </div>
           </div>
-          <iframe class="webmail-admin-frame" src="/api/mail/webmail/link?to=admin" title="Webmail administration"></iframe>
+          <iframe class="webmail-admin-frame" src="/api/mail/webmail/link?to=admin&embed=1" title="Webmail administration"></iframe>
         </div>`;
       frame = root.querySelector('.webmail-admin-frame');
       root.querySelector('#webmailAdminReload').addEventListener('click', reload);
