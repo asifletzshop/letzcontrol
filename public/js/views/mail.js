@@ -89,6 +89,9 @@ window.MailView = (() => {
     return `${v.toFixed(i ? 1 : 0)} ${u[i]}`;
   };
 
+  /* A mailbox size: the limit itself, or "Unlimited" when it has none. */
+  const sizeLabel = (n) => (n ? bytes(n) : 'Unlimited');
+
   const ago = (ms) => {
     if (!ms) return '–';
     const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
@@ -397,6 +400,7 @@ window.MailView = (() => {
   function mailboxTable(root, me, list, webmailUrl, sites) {
     const rows = list.map((mb) => ui.el('tr', {},
       ui.el('td', { class: 'mono' }, mb.username),
+      ui.el('td', {}, sizeLabel(mb.quota_bytes)),
       ui.el('td', { class: 'text-dim' }, new Date(mb.created_at).toLocaleDateString()),
       ui.el('td', {},
         // Opens the webmail through the panel's handoff endpoint, already
@@ -423,7 +427,7 @@ window.MailView = (() => {
     return ui.el('div', { class: 'table-wrap' },
       ui.el('table', {},
         ui.el('thead', {}, ui.el('tr', {},
-          ui.el('th', {}, 'Address'), ui.el('th', {}, 'Created'), ui.el('th', {}, 'Actions'))),
+          ui.el('th', {}, 'Address'), ui.el('th', {}, 'Size'), ui.el('th', {}, 'Created'), ui.el('th', {}, 'Actions'))),
         ui.el('tbody', {}, ...rows)));
   }
 
@@ -456,6 +460,15 @@ window.MailView = (() => {
     const domainIn = ui.el('input', { type: 'text', id: 'mb-domain', list: 'mb-domains' });
     const pwIn = ui.el('input', { type: 'text', id: 'mb-pw', value: genPw() });
 
+    /* How much mail this address may hold. GB is the default unit on
+     * purpose: a distracted "5" should mean five gigabytes rather than a
+     * 5 MB mailbox that starts bouncing mail the same afternoon. Blank
+     * means no limit. */
+    const sizeIn = ui.el('input', { type: 'number', id: 'mb-size', min: '0', step: 'any', placeholder: 'Unlimited' });
+    const unitIn = ui.el('select', { id: 'mb-unit' },
+      ui.el('option', { value: 'GB' }, 'GB'),
+      ui.el('option', { value: 'MB' }, 'MB'));
+
     if (existing) {
       localIn.value = existing.username.split('@')[0];
       domainIn.value = existing.domain;
@@ -470,6 +483,16 @@ window.MailView = (() => {
     body.appendChild(ui.el('label', {}, 'Local part (before @)', localIn));
     body.appendChild(ui.el('label', {}, 'Domain', domainIn, domainDatalist('mb-domains', sites)));
     body.appendChild(ui.el('label', {}, 'Password', pwIn));
+    /* Only when creating: the dialog for an existing address exists to
+     * change its password, and it must not quietly clear the size. */
+    if (!existing) {
+      body.appendChild(ui.el('label', {}, 'Mailbox size',
+        ui.el('div', { style: 'display:flex; gap:8px; align-items:center' }, sizeIn, unitIn)));
+      body.appendChild(ui.el('p', { class: 'text-dim' },
+        'Caps how much mail this address can hold - delivery is refused once it is full, so the box '
+        + 'cannot fill the disk. The same size is the account\'s storage allotment in webmail. '
+        + 'Leave blank for no limit.'));
+    }
     body.appendChild(ui.el('p', { class: 'text-dim' },
       existing
         ? 'The address is kept; only the password changes. Mailbox owners can also change it themselves in webmail (Settings → Password).'
@@ -485,20 +508,38 @@ window.MailView = (() => {
 
     ok.onclick = async () => {
       if (pwIn.value.length < 8) return ui.toast('Password must be at least 8 characters', true);
+
+      /* Read the size only when creating - see above. Converted to bytes
+       * here so the API and the webmail never have to guess a unit. */
+      let quotaBytes = null;
+      if (!existing) {
+        const raw = String(sizeIn.value || '').trim();
+        if (raw !== '') {
+          const n = Number(raw);
+          if (!Number.isFinite(n) || n <= 0) {
+            return ui.toast('Enter a mailbox size, or leave it blank for no limit', true);
+          }
+          quotaBytes = Math.round(n * (unitIn.value === 'GB' ? 1024 ** 3 : 1024 ** 2));
+          if (quotaBytes < 1024 ** 2) return ui.toast('Mailbox size must be at least 1 MB', true);
+          if (quotaBytes > 1024 ** 4) return ui.toast('Mailbox size must be at most 1 TB', true);
+        }
+      }
+
       ok.disabled = true;
       try {
-        const r = await api.post('/mail/mailboxes', {
-          local: localIn.value,
-          domain: domainIn.value,
-          password: pwIn.value
-        });
+        const payload = { local: localIn.value, domain: domainIn.value, password: pwIn.value };
+        /* Sent only when creating: a password reset must leave the size the
+         * address already has alone. */
+        if (!existing) payload.quotaBytes = quotaBytes;
+        const r = await api.post('/mail/mailboxes', payload);
         m.close();
+        const size = quotaBytes ? `, ${sizeLabel(quotaBytes)}` : '';
         /* `webmail: false` means the webmail was unreachable or not
          * configured - the address is still good and the account is made
          * on that person's first sign-in, so say so rather than fail. */
         ui.toast(r.webmail === false
-          ? `${r.address} saved - webmail account will be made on first sign-in`
-          : `${r.address} saved - webmail account ready`);
+          ? `${r.address} saved${size} - webmail account will be made on first sign-in`
+          : `${r.address} saved${size} - webmail account ready`);
         load(root, me);
       } catch (e) {
         ui.toast(e.message, true);

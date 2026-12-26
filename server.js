@@ -95,6 +95,22 @@ porttls
   })
   .catch((e) => console.error('[letzControl] admin-tool https sync:', e.message));
 
+/* The size of each mailbox: the column, the userdb rule and Dovecot's quota
+ * plugin. Idempotent - a start where nothing differs changes nothing and
+ * restarts nothing - and Dovecot is only restarted when it does differ,
+ * because a restart for nothing is a needless gap in mail delivery. A config
+ * doveconf refuses is already rolled back by the time this sees it, so it is
+ * reported rather than applied. */
+mail
+  .ensureMailQuota()
+  .then(async (r) => {
+    if (r.error) return console.error('[letzControl] mailbox size not applied:', r.error);
+    if (!r.changed) return;
+    const restart = await run('systemctl try-restart dovecot');
+    if (!restart.ok) console.error('[letzControl] mailbox size needs dovecot restarted:', restart.stderr);
+  })
+  .catch((e) => console.error('[letzControl] mailbox size sync:', e.message));
+
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
