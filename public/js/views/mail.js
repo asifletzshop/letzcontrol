@@ -140,6 +140,12 @@ window.MailView = (() => {
       webmailUrl
         ? ui.el('a', { class: 'btn', href: '/api/mail/webmail/link', target: '_blank', rel: 'noopener' }, '🌐 Webmail ↗')
         : null,
+      /* The master handoff: straight into the webmail's admin section,
+       * already signed in. What that section SHOWS is the webmail's own
+       * decision - the domain panel for a domain administrator. */
+      webmailUrl && me.role === 'admin'
+        ? ui.el('a', { class: 'btn', href: '/api/mail/webmail/link?to=admin', target: '_blank', rel: 'noopener' }, '🛡 Webmail admin ↗')
+        : null,
       ui.el('button', { class: 'btn', onclick: () => load(root, me) }, '↻ Refresh')
     ));
 
