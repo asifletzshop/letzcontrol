@@ -36,8 +36,13 @@ const defaults = {
     // The webmail (Roundcube). It has its own vhost on its own port, which
     // is how it stays off the websites' own domains - but it is also
     // reachable under a site's own domain at /webmail, and that goes
-    // through here.
-    webmail: 2088
+    // through here. Serves as the fallback client now.
+    webmail: 2088,
+    // The Letz webmail client (systemd unit: letzmail, /opt/letzmail) -
+    // plain HTTP, no vhost. The panel's Webmail links point here while the
+    // service is active. The client-side nav derives the same port from
+    // location.hostname, so keep public/js/app.js in step with this value.
+    letzmail: 2090
   },
 
   // Config locations (Debian/Ubuntu layout)

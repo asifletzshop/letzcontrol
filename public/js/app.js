@@ -16,6 +16,7 @@
     { id: 'dns', icon: '🛰️', label: 'DNS', group: 'Hosting', sub: 'Zone records per website', view: DnsView },
     { id: 'wordpress', icon: '🧭', label: 'WordPress', group: 'Hosting', sub: 'Installations, updates and core integrity', view: WordpressView },
     { id: 'mail', icon: '📧', label: 'Mail', group: 'Hosting', sub: 'Mailboxes, domains and delivery status', view: MailView },
+    { id: 'webmail', icon: '📬', label: 'Webmail', group: 'Hosting', sub: 'Your mailboxes in the webmail client - opens in a new tab', external: true },
     { id: 'databases', icon: '🗄️', label: 'Databases', group: 'Hosting', sub: 'MySQL databases, users and phpMyAdmin', view: DatabasesView },
     { id: 'php', icon: '🐘', label: 'PHP', group: 'Server', sub: 'Versions, extensions and php.ini editor', view: PhpView, admin: true },
     { id: 'services', icon: '⚙️', label: 'Services', group: 'Server', sub: 'systemd service manager', view: ServicesView, admin: true },
@@ -33,6 +34,12 @@
     { id: 'settings', icon: '🔧', label: 'Settings', group: 'Advanced', sub: 'Panel preferences and maintenance', view: SettingsView },
     { id: 'updates', icon: '⬆️', label: 'Updates', group: 'Advanced', sub: 'Check for and install panel updates', view: UpdatesView, admin: true }
   ];
+
+  /* An external nav entry is not a panel page: it opens a service on its own
+   * port, derived from the host the panel itself was reached on. The webmail
+   * client (systemd unit: letzmail) listens on config.ports.letzmail
+   * server-side; the port stays literal here - see the note in config.js. */
+  const externalUrl = (item) => (item.id === 'webmail' ? `http://${location.hostname}:2090` : null);
 
   const navEl = document.getElementById('nav');
   const contentEl = document.getElementById('content');
@@ -153,7 +160,10 @@
         ui.el('span', { class: 'ico' }, item.icon),
         ui.el('span', { class: 'label' }, item.label)
       );
-      el.onclick = () => { location.hash = '#/' + item.id; closeSidebar(); };
+      el.onclick = () => {
+        if (item.external) { window.open(externalUrl(item), '_blank', 'noopener'); closeSidebar(); return; }
+        location.hash = '#/' + item.id; closeSidebar();
+      };
       navEl.appendChild(el);
     }
   }
@@ -163,6 +173,15 @@
   async function route() {
     const id = dashboardRoute(currentRoute());
     const item = NAV.find((n) => n.id === id) || NAV[0];
+    /* A hand-typed hash for an external entry (e.g. #/webmail) opens the
+     * target instead of rendering a page, then lands on Mail - there is no
+     * panel view behind it. */
+    if (item.external) {
+      const url = externalUrl(item);
+      if (url) window.open(url, '_blank', 'noopener');
+      location.hash = '#/mail';
+      return;
+    }
     if (item.admin && me.role !== 'admin') { location.hash = '#/dashboard'; return; }
     if (activeView && activeView.destroy) { try { activeView.destroy(); } catch { /* noop */ } }
     activeView = item.view;

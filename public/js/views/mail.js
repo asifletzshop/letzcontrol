@@ -184,7 +184,9 @@ window.MailView = (() => {
           svcRow('Postfix', svc.postfix, 'SMTP · queues'),
           svcRow('Dovecot', svc.dovecot, 'IMAP · POP3'),
           svcRow('OpenDKIM', svc.opendkim, 'signs outgoing mail'),
-          status.webmail.installed ? svcRow('Webmail', svc.nginx, 'Roundcube') : null));
+          status.webmail.installed
+            ? svcRow('Webmail', status.webmail.state || svc.nginx, status.webmail.engine || 'Roundcube')
+            : null));
 
       const client = ui.el('div', { class: 'card' },
         ui.el('h3', {}, 'Mail client settings'),
