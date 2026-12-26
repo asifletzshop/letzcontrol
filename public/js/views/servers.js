@@ -127,7 +127,7 @@ window.ServersView = (() => {
   function uninstallModal(root, me, s, sites) {
     const n = sitesUsing(s, sites);
     const impact = s.id === 'nginx'
-      ? `All ${n} site(s), webmail (:2088) and phpMyAdmin (:2089) will stop being served publicly. The panel stays up on :2087.`
+      ? `All ${n} site(s) and phpMyAdmin (:2089) will stop being served publicly. The panel stays up on :2087.`
       : s.id === 'apache'
         ? `${n} site(s) using the Apache backend will stop responding.`
         : `${n} site(s) using the OpenLiteSpeed backend (LSCache) will stop responding.`;

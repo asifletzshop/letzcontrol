@@ -33,11 +33,6 @@ const defaults = {
     apache: 8080,
     openlitespeed: 8088,
     node: 3001,
-    // The webmail (Roundcube). It has its own vhost on its own port, which
-    // is how it stays off the websites' own domains - but it is also
-    // reachable under a site's own domain at /webmail, and that goes
-    // through here. Serves as the fallback client now.
-    webmail: 2088,
     // The Letz webmail client (systemd unit: letzmail, /opt/letzmail) -
     // plain HTTP, no vhost. The panel's Webmail links point here while the
     // service is active. The client-side nav derives the same port from
@@ -87,7 +82,7 @@ const defaults = {
   // Directories the file manager is allowed to touch
   fileManagerRoots: ['/'],
 
-  /* Addresses allowed to reach the admin tools (webmail on :2088, phpMyAdmin on
+  /* Addresses allowed to reach the admin tools (phpMyAdmin on
    * :2089). They sit on a fixed port and get scanned within minutes of being
    * exposed, so the default is localhost only. Plain addresses or CIDR, e.g.
    * ['203.0.113.7', '198.51.100.0/24']. Only consulted when

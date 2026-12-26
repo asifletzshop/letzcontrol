@@ -182,7 +182,12 @@ test('an administrator can end anyone\'s session', async () => {
     'an administrator sees the other accounts\' logins, which is how a stolen one is found');
   assert.ok(visible.some((x) => x.user === users[admin].username), 'and their own');
 
-  const target = visible.find((x) => x.user === users[me].username && !x.current);
+  /* `current` here is relative to the ADMIN's session, so both of me's
+   * browsers look like candidates. Ending the one this cookie holds would
+   * sign the helper out and make the check below read zero sessions - so
+   * ask me which of them is current and end the other browser instead. */
+  const myCurrent = (await sessionsOf(mine, users[me].username)).find((x) => x.current);
+  const target = visible.find((x) => x.user === users[me].username && x.token !== (myCurrent || {}).token);
   assert.ok(target, 'the administrator can see it');
 
   const r = await call(rootS, 'POST', '/settings/sessions/kill', { token: target.token });

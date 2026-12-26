@@ -11,8 +11,8 @@ single self-hosted dashboard — no cloud account required.
   zone auto-creation with mail records
 - 🛰️ **DNS** — BIND9 zone management, auto-created zones and mail records
   when a site is created
-- 📧 **Mail** — Postfix + Dovecot + OpenDKIM, mailboxes, webmail (Roundcube),
-  SPF/DKIM/DMARC hints, queue management
+- 📧 **Mail** — Postfix + Dovecot + OpenDKIM, mailboxes, SPF/DKIM/DMARC
+  hints, queue management, and the Letz webmail embedded as a tab
 - 🗄️ **Databases** — MariaDB/MySQL databases + phpMyAdmin
 - 🐘 **PHP** — multiple versions (FPM/OpenLiteSpeed), per-site php.ini editor
 - 🐳 **Docker** — container management from the panel
