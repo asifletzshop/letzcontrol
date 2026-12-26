@@ -229,6 +229,70 @@ window.MailView = (() => {
     tabs.setBadge('server', queueCount ? `${queueCount} queued` : null, !!queueCount);
   }
 
+  function clientRow(protocol, host, port, note) {
+    return ui.el('div', { class: 'client-row' },
+      ui.el('div', { class: 'client-name' }, protocol),
+      ui.el('div', { class: 'client-endpoint' },
+        ui.el('span', { class: 'mono' }, host),
+        ui.el('span', { class: 'client-port mono' }, port)),
+      ui.el('div', { class: 'text-dim', style: 'font-size:11.5px' }, note));
+  }
+
+  /* -------------------------------------------------- the queue -------- */
+  function queueCard(root, me, queue) {
+    const card = ui.el('div', { class: 'card', style: 'margin-bottom:16px' });
+    card.appendChild(ui.el('h3', {},
+      `Messages waiting to go out (${queue.count})`,
+      ui.el('span', { class: 'spacer' }),
+      queue.oldestAt ? ui.el('span', { class: 'text-dim', style: 'text-transform:none;letter-spacing:0' },
+        `oldest ${ago(queue.oldestAt)}`) : null));
+
+    const list = ui.el('div', { class: 'queue-list' });
+    for (const m of queue.messages) {
+      for (const r of m.recipients) {
+        list.appendChild(ui.el('div', { class: 'queue-row' },
+          ui.el('span', { class: 'dot warn' }),
+          ui.el('div', { class: 'queue-body' },
+            ui.el('div', { class: 'queue-to mono' }, r.address || m.sender),
+            ui.el('div', { class: 'queue-reason' }, r.reason || 'no reason given')),
+          ui.el('span', { class: 'text-dim queue-when' }, ago(m.arrivedAt))));
+      }
+    }
+    card.appendChild(list);
+
+    card.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:12.5px;margin:12px 0 0' },
+      'A message stays here until the receiving server accepts it. Most of the time the '
+      + 'reason is a domain whose MX record points at a host that does not answer.'));
+
+    const flush = ui.el('button', { class: 'btn btn-sm btn-danger', style: 'margin-top:10px' }, '🗑 Empty the queue');
+    flush.onclick = async () => {
+      if (!(await ui.confirmBox(
+        `Delete all ${queue.count} waiting message(s)? They will not be delivered. `
+        + 'Fix the DNS first, otherwise the next message goes to the same place.',
+        { okText: 'Empty the queue' }))) return;
+      flush.disabled = true;
+      try {
+        const r = await api.post('/mail/queue/flush');
+        ui.toast(r.message || 'The queue was emptied');
+        load(root, me);
+      } catch (e) { ui.toast(e.message, true); flush.disabled = false; }
+    };
+    card.appendChild(flush);
+    return card;
+  }
+
+  /* -------------------------------------------------- mailboxes section -- */
+  function domainChoices(sites, mailboxes) {
+    const set = new Set(sites.map((s) => s.domain));
+    for (const m of mailboxes) set.add(m.domain); // mail domains that are not (yet) panel sites
+    return [...set].sort();
+  }
+
+  /** Heading + website dropdown + the mailboxes, grouped by domain.
+   *
+   *  Grouped, because a domain is the unit that matters: it has its own DNS,
+   *  its own DKIM key and its own storage, and a flat list of addresses
+   *  scatters those apart. */
   function mailboxSection(root, me, mailboxes, storage, sites, webmailUrl) {
     const box = ui.el('div', {});
     const rebuild = () => {
