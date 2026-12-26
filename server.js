@@ -182,6 +182,41 @@ app.use((req, res, next) => {
   res.redirect(307, `https://${host}${req.originalUrl}`);
 });
 
+/* Keep search engines out.
+ *
+ * This is a control panel, not a website. The only page reachable without a
+ * session is the login form, and behind that sits a root web terminal, the
+ * database credentials and the file manager. There is nothing here worth
+ * ranking and a login page cannot rank anyway - search engines largely
+ * de-index auth walls - so being indexed buys nothing and advertises the panel
+ * to every scanner on the internet.
+ *
+ * robots.txt stops well-behaved crawlers but is only a hint, and it is not
+ * even read for a page when a noindex header is present, so both are sent. The
+ * header is the part that actually matters: it applies to every response,
+ * including error pages and anything served straight from express.static.
+ *
+ * It sits ABOVE the shell route on purpose: a header set by middleware that
+ * runs later never reaches a response that route has already sent. */
+app.use((req, res, next) => {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  /* Clickjacking protection. The webmail's superadmin view frames THIS
+   * panel from the same host on a different port, which the old
+   * X-Frame-Options: DENY blocked outright. CSP frame-ancestors with a
+   * port-less host-source matches any port on this host - so the webmail
+   * (and loopback tooling) may embed the panel while every other site on
+   * the internet still cannot. */
+  const frameHost = String(req.headers.host || '').split(':')[0];
+  const sameHost = frameHost ? ` http://${frameHost} https://${frameHost}` : '';
+  res.setHeader(
+    'Content-Security-Policy',
+    `frame-ancestors 'self'${sameHost} http://127.0.0.1 http://localhost`
+  );
+  next();
+});
+
 /* The shell page names every view script, so it is the one file that must
  * never come from an old copy.
  *
@@ -210,37 +245,6 @@ app.get('/', (req, res) => {
     return res.type('html').send(indexHtml());
   }
   res.redirect('/login.html');
-});
-/* Keep search engines out.
- *
- * This is a control panel, not a website. The only page reachable without a
- * session is the login form, and behind that sits a root web terminal, the
- * database credentials and the file manager. There is nothing here worth
- * ranking and a login page cannot rank anyway - search engines largely
- * de-index auth walls - so being indexed buys nothing and advertises the panel
- * to every scanner on the internet.
- *
- * robots.txt stops well-behaved crawlers but is only a hint, and it is not
- * even read for a page when a noindex header is present, so both are sent. The
- * header is the part that actually matters: it applies to every response,
- * including error pages and anything served straight from express.static. */
-app.use((req, res, next) => {
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'same-origin');
-  /* Clickjacking protection. The webmail's superadmin view frames THIS
-   * panel from the same host on a different port, which the old
-   * X-Frame-Options: DENY blocked outright. CSP frame-ancestors with a
-   * port-less host-source matches any port on this host - so the webmail
-   * (and loopback tooling) may embed the panel while every other site on
-   * the internet still cannot. */
-  const frameHost = String(req.headers.host || '').split(':')[0];
-  const sameHost = frameHost ? ` http://${frameHost} https://${frameHost}` : '';
-  res.setHeader(
-    'Content-Security-Policy',
-    `frame-ancestors 'self'${sameHost} http://127.0.0.1 http://localhost`
-  );
-  next();
 });
 
 app.get('/robots.txt', (req, res) => {
