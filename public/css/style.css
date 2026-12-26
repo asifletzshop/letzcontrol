@@ -1319,3 +1319,46 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 15
   border-bottom: 1px solid var(--border);
 }
 .preview-stats span { display: flex; align-items: center; gap: 4px; }
+
+/* ---------- the webmail admin, embedded in this page ---------- */
+.webmail-admin {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.webmail-admin-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.webmail-admin-copy h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+
+.webmail-admin-copy p {
+  margin: 0;
+  opacity: 0.72;
+  font-size: 13px;
+  line-height: 1.5;
+  max-width: 78ch;
+}
+
+.webmail-admin-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.webmail-admin-frame {
+  width: 100%;
+  min-height: 560px;
+  height: calc(100vh - 210px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-elev);
+}

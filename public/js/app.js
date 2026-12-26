@@ -17,7 +17,7 @@
     { id: 'wordpress', icon: '🧭', label: 'WordPress', group: 'Hosting', sub: 'Installations, updates and core integrity', view: WordpressView },
     { id: 'mail', icon: '📧', label: 'Mail', group: 'Hosting', sub: 'Mailboxes, domains and delivery status', view: MailView },
     { id: 'webmail', icon: '📬', label: 'Webmail', group: 'Hosting', sub: 'Your mailboxes in the webmail client - opens in a new tab', external: true },
-    { id: 'webmailadmin', icon: '🛡', label: 'Webmail admin', group: 'Hosting', sub: 'The webmail admin panel, signed in - opens in a new tab', external: true, admin: true },
+    { id: 'webmailadmin', icon: '🛡', label: 'Webmail admin', group: 'Hosting', sub: 'The webmail administration, embedded in this page', admin: true, view: WebmailAdminView },
     { id: 'databases', icon: '🗄️', label: 'Databases', group: 'Hosting', sub: 'MySQL databases, users and phpMyAdmin', view: DatabasesView },
     { id: 'php', icon: '🐘', label: 'PHP', group: 'Server', sub: 'Versions, extensions and php.ini editor', view: PhpView, admin: true },
     { id: 'services', icon: '⚙️', label: 'Services', group: 'Server', sub: 'systemd service manager', view: ServicesView, admin: true },
@@ -37,17 +37,11 @@
   ];
 
   /* An external nav entry is not a panel page: it hands off to a service.
-   * Webmail goes through the panel's own link endpoint - same origin, so
-   * the panel session cookie travels with the request - and that endpoint
-   * redirects to whichever webmail is running, signing an admin in without
-   * asking for a second password. `to=admin` lands on the webmail's admin
-   * section instead of the inbox. */
-  const externalUrl = (item) =>
-    item.id === 'webmail'
-      ? '/api/mail/webmail/link'
-      : item.id === 'webmailadmin'
-        ? '/api/mail/webmail/link?to=admin'
-        : null;
+   * The plain Webmail entry goes through the panel's own link endpoint -
+   * same origin, so the panel session cookie travels with the request -
+   * and opens the webmail's inbox in a new tab. (Webmail ADMIN is a real
+   * view now - embedded, no new tab.) */
+  const externalUrl = (item) => (item.id === 'webmail' ? '/api/mail/webmail/link' : null);
 
   const navEl = document.getElementById('nav');
   const contentEl = document.getElementById('content');
