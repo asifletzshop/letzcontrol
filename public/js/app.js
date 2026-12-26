@@ -35,11 +35,12 @@
     { id: 'updates', icon: '⬆️', label: 'Updates', group: 'Advanced', sub: 'Check for and install panel updates', view: UpdatesView, admin: true }
   ];
 
-  /* An external nav entry is not a panel page: it opens a service on its own
-   * port, derived from the host the panel itself was reached on. The webmail
-   * client (systemd unit: letzmail) listens on config.ports.letzmail
-   * server-side; the port stays literal here - see the note in config.js. */
-  const externalUrl = (item) => (item.id === 'webmail' ? `http://${location.hostname}:2090` : null);
+  /* An external nav entry is not a panel page: it hands off to a service.
+   * Webmail goes through the panel's own link endpoint - same origin, so
+   * the panel session cookie travels with the request - and that endpoint
+   * redirects to whichever webmail is running, signing an admin in without
+   * asking for a second password. */
+  const externalUrl = (item) => (item.id === 'webmail' ? '/api/mail/webmail/link' : null);
 
   const navEl = document.getElementById('nav');
   const contentEl = document.getElementById('content');

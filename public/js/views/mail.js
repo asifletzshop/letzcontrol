@@ -138,7 +138,7 @@ window.MailView = (() => {
       }, '+ New mailbox'),
       ui.el('span', { class: 'spacer' }),
       webmailUrl
-        ? ui.el('a', { class: 'btn', href: webmailUrl, target: '_blank', rel: 'noopener' }, '🌐 Webmail ↗')
+        ? ui.el('a', { class: 'btn', href: '/api/mail/webmail/link', target: '_blank', rel: 'noopener' }, '🌐 Webmail ↗')
         : null,
       ui.el('button', { class: 'btn', onclick: () => load(root, me) }, '↻ Refresh')
     ));
@@ -539,12 +539,13 @@ window.MailView = (() => {
       ui.el('td', { class: 'mono' }, mb.username),
       ui.el('td', { class: 'text-dim' }, new Date(mb.created_at).toLocaleDateString()),
       ui.el('td', {},
-        // Opens webmail already pointed at THIS mailbox: Roundcube
-        // prefills the login form from ?_user=, so the person only types
-        // their password instead of hunting for the right address.
+        // Opens the webmail through the panel's handoff endpoint (an admin
+        // lands already signed in); Roundcube's fallback prefills its login
+        // from ?_user=, so the person only types their password instead of
+        // hunting for the right address.
         webmailUrl ? ui.el('a', {
           class: 'btn btn-sm',
-          href: `${webmailUrl}?_task=login&_user=${encodeURIComponent(mb.username)}`,
+          href: `/api/mail/webmail/link?_user=${encodeURIComponent(mb.username)}`,
           target: '_blank',
           rel: 'noopener',
           title: `Open ${mb.username} in webmail`

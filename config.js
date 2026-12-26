@@ -97,7 +97,14 @@ const defaults = {
 
   // Where in-place panel updates are fetched from (owner/name). Point this at
   // your own fork if you are not running asifletzshop/letzcontrol.
-  githubRepo: 'asifletzshop/letzcontrol'
+  githubRepo: 'asifletzshop/letzcontrol',
+
+  /* Shared-secret handoff to the webmail (systemd: WEBMAIL_SSO_SECRET).
+   * An admin who clicks Webmail is redirected to the webmail already
+   * signed in; empty string = the handoff is off and the link lands on the
+   * webmail's own login, where any control-panel mailbox can sign in with
+   * its mailbox password. */
+  webmailSsoSecret: process.env.WEBMAIL_SSO_SECRET || ''
 };
 
 let config;
