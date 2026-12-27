@@ -39,8 +39,17 @@
    * The plain Webmail entry goes through the panel's own link endpoint -
    * same origin, so the panel session cookie travels with the request -
    * and opens the webmail's inbox in a new tab. (Webmail ADMIN is not an
-   * entry at all - it is a tab of the Mail section, embedded.) */
-  const externalUrl = (item) => (item.id === 'webmail' ? '/api/mail/webmail/link' : null);
+   * entry at all - it is a tab of the Mail section, embedded.)
+   *
+   * ?fresh=1 says it must arrive SIGNED OUT. This menu entry is "go to the
+   * webmail", not "go back to whatever I was reading there": a browser that
+   * already holds a webmail session for one address would otherwise reopen
+   * that address, and an admin would be handed a superadmin session - both
+   * wrong for a button whose whole job is to start clean. Only the webmail
+   * can drop its own cookie (the panel cannot set a cookie for another
+   * origin), so the panel hands off to its logout instead, which clears the
+   * session and lands on the login page. */
+  const externalUrl = (item) => (item.id === 'webmail' ? '/api/mail/webmail/link?fresh=1' : null);
 
   const navEl = document.getElementById('nav');
   const contentEl = document.getElementById('content');
