@@ -8,7 +8,7 @@ window.MailView = (() => {
   let search = '';          // the mailbox search box
   let activeTab = 'mailboxes'; // which panel is showing
 
-  /* The tabs this page is split into.
+  /* The tabs this page is split into, for one particular person.
    *
    *  Mailboxes is first because it is what the page is for: the addresses
    *  themselves. Webmail administration sits next to it - the webmail's
@@ -17,21 +17,30 @@ window.MailView = (() => {
    *  place. Everything operational - health, the queue, client settings
    *  and DNS - shares the last panel, so the first two stay clean.
    *
-   *  The badge on Mailboxes is filled in once the data is in, so the bar is
-   *  worth reading before clicking. */
-  const TABS = [
+   *  Webmail administration is offered ONLY to this server's control-panel
+   *  administrator. The webmail refuses anyone who is not its superadmin,
+   *  and the panel hands that session over only for its own administrators,
+   *  so for everybody else the tab would be a door that opens onto an
+   *  error - which is why it is not offered at all rather than shown and
+   *  dead. The badge on Mailboxes is filled in once the data is in, so the
+   *  bar is worth reading before clicking. */
+  const tabsFor = (me) => [
     { id: 'mailboxes', label: 'Mailboxes', icon: '✉️' },
-    { id: 'webmailadmin', label: 'Webmail administration', icon: '🛡' },
+    ...(me && me.role === 'admin'
+      ? [{ id: 'webmailadmin', label: 'Webmail administration', icon: '🛡' }]
+      : []),
     { id: 'server', label: 'Mail server', icon: '⚙️' }
   ];
 
-  /** The tab bar, plus the panel it swaps. `mount(id)` builds that panel. */
-  function tabBar(mount) {
+  /** The tab bar, plus the panel it swaps. `mount(id)` builds that panel.
+   *  `tabs` is what this person may see - it is not read from a constant,
+   *  so a tab that was never offered cannot be reached by any means. */
+  function tabBar(mount, tabs) {
     const bar = ui.el('div', { class: 'tab-bar', role: 'tablist', 'aria-label': 'Mail sections' });
     const panel = ui.el('div', { class: 'tab-panel' });
     const buttons = new Map();
 
-    for (const t of TABS) {
+    for (const t of tabs) {
       const btn = ui.el('button', {
         class: 'tab-btn', role: 'tab', 'data-tab': t.id, type: 'button'
       }, ui.el('span', {}, t.icon), ui.el('span', {}, t.label));
@@ -42,7 +51,7 @@ window.MailView = (() => {
 
     /** Swap the visible panel. The choice survives a re-render. */
     function show(id) {
-      if (!TABS.some((t) => t.id === id)) id = TABS[0].id;
+      if (!tabs.some((t) => t.id === id)) id = tabs[0].id;
       activeTab = id;
       for (const [bid, btn] of buttons) {
         const on = bid === id;
@@ -176,6 +185,16 @@ window.MailView = (() => {
       }
 
       if (id === 'webmailadmin') {
+        /* Belt and braces. The tab is not offered to anyone who is not the
+         * control-panel administrator, so this should be unreachable - but
+         * the webmail's own sections must never render for a session that
+         * could not have opened them, whatever reaches here. */
+        if (!me || me.role !== 'admin') {
+          return ui.el('div', { class: 'card' },
+            ui.el('h3', {}, 'Webmail administration'),
+            ui.el('p', { class: 'text-dim', style: 'font-size:13px;margin:0' },
+              'Only this server\'s control-panel administrator can run the webmail from here.'));
+        }
         /* The webmail's superadmin sections, embedded in this page - the
          * same view object the sidebar used, now a tab of Mail so mail and
          * webmail administration live in one place. */
@@ -226,7 +245,7 @@ window.MailView = (() => {
       if (queueCount) box.appendChild(queueCard(root, me, status.queue));
       dnsCard(box, me, sites, status);
       return box;
-    });
+    }, tabsFor(me));
 
     root.appendChild(tabs.bar);
     root.appendChild(tabs.panel);

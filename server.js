@@ -353,6 +353,14 @@ app.get('/api/preview-images/:domain', (req, res) => {
   res.sendFile(file);
 });
 
+/* The webmail asks this panel for its domain list so its People list can be
+ * filtered by domain. It has no session on this side and must not get one,
+ * so the router authenticates the request itself - an HMAC over the shared
+ * secret, the same secret the SSO tickets use - and it is mounted OUTSIDE
+ * requireAuth, because that is the only way it works. Nothing else belongs
+ * on this router: it is the one door here that a cookieless caller opens. */
+app.use('/api/internal', mail.internalRouter);
+
 app.use('/api/stats', requireAuth, stats.router);
 app.use('/api/services', requireAuth, services.router);
 app.use('/api/files', requireAuth, files.router);
