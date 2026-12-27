@@ -197,7 +197,7 @@ window.MailView = (() => {
           svcRow('Dovecot', svc.dovecot, 'IMAP · POP3'),
           svcRow('OpenDKIM', svc.opendkim, 'signs outgoing mail'),
           status.webmail.installed
-            ? svcRow('Webmail', status.webmail.state, 'Letz')
+            ? svcRow('Webmail', status.webmail.state, 'LetzMail')
             : null));
 
       const client = ui.el('div', { class: 'card' },

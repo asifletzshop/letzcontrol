@@ -33,7 +33,7 @@ const defaults = {
     apache: 8080,
     openlitespeed: 8088,
     node: 3001,
-    // The Letz webmail client (systemd unit: letzmail, /opt/letzmail) -
+    // The LetzMail webmail client (systemd unit: letzmail, /opt/letzmail) -
     // plain HTTP, no vhost. The panel's Webmail links point here while the
     // service is active. The client-side nav derives the same port from
     // location.hostname, so keep public/js/app.js in step with this value.
