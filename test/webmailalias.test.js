@@ -71,3 +71,22 @@ test('the two shapes differ only where they must', () => {
     'the https form is the http form with the scheme swapped'
   );
 });
+
+test('webmailTarget always answers with a usable target', async () => {
+  /* This is the test that catches using mail.js's certExists() here instead
+   * of sites.js's certFiles(): the mistake is a ReferenceError thrown only on
+   * the branch where the name DOES resolve, so a target built from a name
+   * that does not resolve would never reach it. mail.google.com resolves
+   * everywhere and has no certificate on this machine; when DNS is
+   * unreachable the function must still answer rather than hang or throw. */
+  for (const domain of ['google.com', 'example.com']) {
+    const t = await sites.webmailTarget(domain);
+    assert.ok(/^https?:\/\/[^/?]+/.test(t.url), `${domain}: an absolute URL, got ${t.url}`);
+    assert.ok(!/\s/.test(t.url), `${domain}: no whitespace`);
+    assert.ok(t.hint === null || t.hint === domain, `${domain}: hint is the domain or nothing`);
+    /* A target on the mail name must be one of the two schemes, never the
+     * port fallback with a hint attached - the two are mutually exclusive. */
+    if (t.hint === null) assert.ok(/^https?:\/\/mail\./.test(t.url), `${domain}: on the mail name`);
+    else assert.ok(t.url.includes(':2090'), `${domain}: on the webmail port`);
+  }
+});
