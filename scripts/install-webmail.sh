@@ -249,6 +249,15 @@ else
   fi
 fi
 
+# What is actually in force. When .env already exists it was NOT rewritten
+# above, so the address derived from the first mailbox may be a different one
+# from the file's LETZ_SSO_EMAIL - and provisioning the wrong address would
+# create an account nobody signs in as while the real SSO address stays
+# missing, which is precisely the failure this step exists to prevent.
+if [ -f "$ENV_FILE" ]; then
+  SSO_EMAIL="$(sed -n 's/^LETZ_SSO_EMAIL=//p' "$ENV_FILE" | head -1)"
+fi
+
 chown -R "$WEBMAIL_USER:$WEBMAIL_USER" "$WEBMAIL_DIR" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
