@@ -1,0 +1,17 @@
+# Per-install state and secrets - NEVER commit these. The panel's own
+# .gitignore already catches node_modules/, .env and data/ at any depth;
+# they are repeated here so the webmail still behaves if it is ever split
+# back out into its own repository.
+node_modules/
+data/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+
+# dist/ is deliberately NOT ignored. The frontend ships prebuilt, exactly as
+# the panel ships its own public/ with no build step: a target box runs
+# `npm ci --omit=dev`, which has no vite or typescript in it, so building
+# there would mean installing the whole dev toolchain to produce a bundle we
+# already have. Build it here, commit it, ship it.

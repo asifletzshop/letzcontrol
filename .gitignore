@@ -20,6 +20,13 @@ exports/
 *.log
 npm-debug.log*
 
+# curl cookie jars. These hold a LIVE session id - one (py.txt) was committed
+# by accident and pushed to this PUBLIC repository, where it sat until the
+# panel restarted and wiped the in-memory store. No source file legitimately
+# lives at the repo root with a .txt extension, so ignore the whole class
+# rather than the two names that happened to be used.
+/*.txt
+
 # Panel data backups written by the installer
 letzcontrol-db-*.json
 *.before-import

@@ -179,7 +179,10 @@ ok "letzControl v$VERSION"
 step "Installing to $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR"
 # Copy code only: never clobber data/ or config.json on an upgrade.
-for item in server.js config.js package.json package-lock.json lib public views README.md; do
+# scripts/ holds install-webmail.sh, which both this installer and every
+# update call; webmail/ is the bundled LetzMail source it installs from.
+# Both have to be present for the webmail to be installable at all.
+for item in server.js config.js package.json package-lock.json lib public views README.md scripts webmail; do
   [ -e "$SRC/$item" ] && cp -a "$SRC/$item" "$INSTALL_DIR/"
 done
 cp -a "$SRC/letzcontrol.service" "$INSTALL_DIR/" 2>/dev/null || true
@@ -236,6 +239,30 @@ CREDS_DIR=$(node -p "try{require('$INSTALL_DIR/config.json').dataDir||''}catch(e
 CREDS_EXISTED_BEFORE=0
 [ -f "$CREDS_DIR/ADMIN_CREDENTIALS.txt" ] && CREDS_EXISTED_BEFORE=1
 
+# --------------------------- shared secret ------------------------------
+# The webmail and the panel have to agree on ONE secret: the panel signs
+# handoff tickets and mailbox-provisioning requests with it, and the webmail
+# verifies them. If they disagree, every Webmail button lands on the login
+# page and every new mailbox fails to provision - a silent, confusing
+# failure. So it is settled here, before the unit below is written, and the
+# same value is handed to the webmail installer.
+#
+# Re-reading the existing unit first means a re-run keeps the secret already
+# deployed rather than minting a new one and invalidating the other side;
+# only a fresh install generates one.
+WEBMAIL_SSO_SECRET="$(systemctl show "$SERVICE_NAME" -p Environment --value 2>/dev/null \
+  | tr ' ' '\n' | sed -n 's/^WEBMAIL_SSO_SECRET=//p' | head -1)"
+if [ -z "$WEBMAIL_SSO_SECRET" ]; then
+  # /dev/urandom rather than assuming openssl is present: it usually is, but
+  # a missing binary here would abort an otherwise healthy install over a
+  # value that has a perfectly good alternative source.
+  if command -v openssl >/dev/null 2>&1; then
+    WEBMAIL_SSO_SECRET="$(openssl rand -hex 32)"
+  else
+    WEBMAIL_SSO_SECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  fi
+fi
+
 # ------------------------------ systemd ---------------------------------
 # systemd being installed is not the same as systemd being PID 1 (containers,
 # chroots, WSL). Enabling the service there fails with an opaque
@@ -250,6 +277,10 @@ if [ "$DO_SERVICE" = "1" ] && [ "$SYSTEMD_USABLE" = "0" ]; then
   warn "systemd is not running as PID 1 (container or chroot?)"
   warn "installing the files only - start the panel with:"
   printf '      cd %s && node server.js\n' "$INSTALL_DIR"
+  warn "without a unit the panel cannot be given WEBMAIL_SSO_SECRET, so"
+  warn "single sign-on will be off until you set the SAME value in both:"
+  printf '      panel:  Environment=WEBMAIL_SSO_SECRET=<value>   (%s.service)\n' "$SERVICE_NAME"
+  printf '      webmail: LETZ_SSO_SECRET=<value>                 (%s/.env)\n' "${WEBMAIL_DIR:-/opt/letzmail}"
 fi
 
 if [ "$DO_SERVICE" = "1" ] && [ "$SYSTEMD_USABLE" = "1" ]; then
@@ -267,6 +298,7 @@ Restart=always
 RestartSec=3
 User=root
 Environment=NODE_ENV=production
+Environment=WEBMAIL_SSO_SECRET=$WEBMAIL_SSO_SECRET
 StandardOutput=append:/var/log/letzcontrol.log
 StandardError=append:/var/log/letzcontrol.log
 
@@ -283,6 +315,18 @@ UNIT
     journalctl -u "$SERVICE_NAME" -n 15 --no-pager >&2 || true
     die "the panel failed to start - see the log above"
   fi
+fi
+
+# The webmail, from the copy bundled in this repository. One script, also
+# called by every panel update, so a fresh install and an upgrade cannot end
+# up with different results.
+if [ -f "$INSTALL_DIR/scripts/install-webmail.sh" ]; then
+  PANEL_SSO_SECRET="$WEBMAIL_SSO_SECRET" \
+  PANEL_ORIGIN="http://$(hostname -I 2>/dev/null | awk '{print $1}'):$(node -p "try{require('$INSTALL_DIR/config.json').port||$PANEL_PORT}catch(e){$PANEL_PORT}" 2>/dev/null || echo "$PANEL_PORT")" \
+  DO_SERVICE="$DO_SERVICE" \
+    bash "$INSTALL_DIR/scripts/install-webmail.sh" || warn "webmail install did not complete - see above"
+else
+  warn "webmail installer missing from this release - the Webmail buttons will not work"
 fi
 
 # The admin password is only generated while the panel boots - ensureAdmin()

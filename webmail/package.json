@@ -1,0 +1,49 @@
+{
+  "name": "letzmail",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "LetzMail \u2014 a modern webmail client with built-in cloud storage.",
+  "scripts": {
+    "dev": "concurrently -k -n server,client -c blue,magenta \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:server": "node --watch server/index.js",
+    "dev:client": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test test/*.test.mjs",
+    "start": "NODE_ENV=production node server/index.js",
+    "seed": "node server/seed.js --reset",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "@fontsource-variable/plus-jakarta-sans": "^5.2.8",
+    "bcryptjs": "^3.0.2",
+    "better-sqlite3": "^13.2.0",
+    "content-disposition": "^1.0.0",
+    "dompurify": "^3.2.6",
+    "dotenv": "^17.2.1",
+    "express": "^5.3.0",
+    "imapflow": "^2.15.2",
+    "lucide-react": "^0.544.0",
+    "mailparser": "^3.15.13",
+    "marked": "^16.2.1",
+    "mime-types": "^3.0.1",
+    "multer": "^2.0.2",
+    "mysql2": "^3.27.0",
+    "nodemailer": "^11.3.0",
+    "pdfkit": "^0.17.2",
+    "poplib": "^0.1.7",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-router-dom": "^7.9.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "concurrently": "^9.2.1",
+    "playwright-core": "^1.55.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
+}

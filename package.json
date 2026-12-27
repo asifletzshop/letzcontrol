@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test",
+    "test": "node --test 'test/*.test.js'",
     "dev": "node --watch server.js",
     "reset-password": "node reset-password.js",
     "bump-version": "node scripts/bump-version.js"
