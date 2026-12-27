@@ -142,8 +142,11 @@ window.MailView = (() => {
         onclick: () => mailboxModal(root, me, null, sites, domainFilter === 'all' ? null : domainFilter)
       }, '+ New mailbox'),
       ui.el('span', { class: 'spacer' }),
+      /* The toolbar button opens the webmail SIGNED OUT - it is for starting
+       * fresh, not for dropping back into whoever this browser already is.
+       * ?fresh=1 says so; only the webmail can drop its own cookie. */
       webmailUrl
-        ? ui.el('a', { class: 'btn', href: '/api/mail/webmail/link', target: '_blank', rel: 'noopener' }, '🌐 Webmail ↗')
+        ? ui.el('a', { class: 'btn', href: '/api/mail/webmail/link?fresh=1', target: '_blank', rel: 'noopener' }, '🌐 Webmail ↗')
         : null,
       ui.el('button', { class: 'btn', onclick: () => load(root, me) }, '↻ Refresh')
     ));
@@ -403,11 +406,12 @@ window.MailView = (() => {
       ui.el('td', {}, sizeLabel(mb.quota_bytes)),
       ui.el('td', { class: 'text-dim' }, new Date(mb.created_at).toLocaleDateString()),
       ui.el('td', {},
-        // Opens the webmail through the panel's handoff endpoint, already
-        // signed in as the webmail's admin.
+        // Opens the webmail SIGNED IN AS THIS MAILBOX. The panel has no
+        // password for it - only the hash Dovecot reads - so the handoff
+        // carries a signed ticket naming the address instead.
         webmailUrl ? ui.el('a', {
           class: 'btn btn-sm',
-          href: '/api/mail/webmail/link',
+          href: `/api/mail/webmail/link?as=${encodeURIComponent(mb.username)}`,
           target: '_blank',
           rel: 'noopener',
           title: `Open ${mb.username} in webmail`
