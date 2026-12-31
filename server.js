@@ -54,6 +54,11 @@ sites.migrateAppPorts().catch((e) => console.error('[letzControl] app port migra
  * never by rewriting vhost content that is already on disk: a file there may
  * be hand-written or owned by an app's deploy script, and clobbering it with
  * the current template took rozanabill.info down (see syncVhosts). */
+/* Measure outbound delivery (port 25 + the configured relay) once at boot,
+ * then every ten minutes: the Outbound mail card reports facts, not claims,
+ * and must be true on any box the panel is installed on. */
+mail.startOutboundProbe();
+
 const vhostSync = Promise.all([sites.syncVhosts(), sites.ensureHttpsDefault()])
   .then(async ([rewritten, httpsDefault]) => {
     /* The /webmail alias, into vhosts written before it existed - after the

@@ -233,18 +233,34 @@ window.MailView = (() => {
         ui.el('p', { class: 'text-dim', style: 'font-size:12px;margin:6px 0 0;color:var(--warn)' },
           'The provider blocks ports 993 (IMAPS), 465 (SMTPS) and 995 (POP3S) — use STARTTLS on 143/587 instead.'));
 
-      /* Outbound delivery status - checked against reality, not a fixed
-       * claim: the provider blocks mail ports on this server (25, 465,
-       * 587 all refuse from here), and the old VPS2 relay is gone (its
-       * address now belongs to an unrelated machine). Until a relay is
-       * configured, outbound mail queues - say so, with the count. */
-      const relay = ui.el('div', { class: 'card', style: 'border-left:4px solid var(--amber)' },
+      /* Outbound delivery status - MEASURED, not assumed: status.outbound
+       * carries this box's own facts (does port 25 leave here, does the
+       * configured relay answer), so the same card is truthful on every
+       * server the panel runs on. */
+      const ob = status.outbound || {};
+      const sending =
+        (ob.relayhost && ob.relayOk === true) || (!ob.relayhost && ob.port25 === true);
+      const unknown = !ob.relayhost && ob.port25 == null;
+      const relayLine = ob.relayhost
+        ? ob.relayOk === true
+          ? `Outbound mail relays through ${ob.relayhost} - it answers, so messages deliver through it.`
+          : ob.relayOk === false
+            ? `A relay is configured (${ob.relayhost}) but it is NOT reachable - outbound messages are queued until it answers.`
+            : `Relay configured: ${ob.relayhost} - checking whether it answers…`
+        : ob.port25 === true
+          ? 'No relay needed: this provider allows direct delivery (port 25 open) - messages leave this server directly, signed by OpenDKIM.'
+          : ob.port25 === false
+            ? 'The provider blocks outbound mail (port 25 refused) and no relay is configured - outbound messages are queued until a delivery path exists.'
+            : 'Checking outbound delivery…';
+      const relay = ui.el('div', {
+        class: 'card',
+        style: `border-left:4px solid ${sending ? 'var(--accent)' : unknown ? 'var(--border)' : 'var(--amber)'}`
+      },
         ui.el('h3', {}, '📧 Outbound mail'),
-        ui.el('p', { class: 'text-dim', style: 'font-size:13px;margin:0' },
-          'The provider blocks the mail ports on this server (25, 465 and 587) and no delivery relay is configured right now - outbound messages are queued until a delivery path exists.'),
+        ui.el('p', { class: 'text-dim', style: 'font-size:13px;margin:0' }, relayLine),
         queueCount > 0
           ? ui.el('p', { style: 'font-size:12px;margin:8px 0 0;color:var(--amber)' },
-              `${queueCount} message(s) waiting in the queue - they deliver automatically as soon as a relay is restored.`)
+              `${queueCount} message(s) waiting in the queue - they deliver automatically once a path exists.`)
           : ui.el('p', { class: 'text-dim', style: 'font-size:12px;margin:8px 0 0' },
               'Nothing is waiting in the queue right now.'));
 
