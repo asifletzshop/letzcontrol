@@ -92,6 +92,14 @@ const defaults = {
   // frame-ancestors must allow. Empty = links use this box's IP.
   webmailHost: process.env.WEBMAIL_HOST || '',
 
+  // The mail identity the Setup wizard writes into Postfix (myhostname /
+  // mydomain): what every SMTP session greets with and what receivers
+  // look up for an A record before accepting mail. Set it to a name that
+  // resolves to this server (e.g. mail.example.com) when the machine's
+  // own hostname is a provider's bare name with no DNS (AMS915356) -
+  // empty keeps the detected hostname, as before.
+  mailHostname: process.env.PANEL_MAIL_HOSTNAME || '',
+
   // Where the webmail answers: its configured hostname when there is one,
   // the given IP otherwise. Shared by every place that builds a webmail
   // link (status, the handoff endpoint, the /webmail alias hint).
