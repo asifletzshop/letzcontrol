@@ -287,22 +287,33 @@ app.use((req, res, next) => {
   next();
 });
 
-  /* One address only. The panel has a name now (PANEL_CANONICAL_HOST):
-   * opening it by IP splits every cookie, link and iframe across two
-   * origins, so anything that is not the canonical name answers with a
-   * redirect to it. Loopback passes - local tooling talks to 127.0.0.1 -
+  /* One address AND one origin. The panel has a name now
+   * (PANEL_CANONICAL_HOST) and that name is served over HTTPS in front of
+   * this listener: opening the panel by IP - or by the name over plain
+   * HTTP on its direct port - answers with a redirect to the HTTPS name,
+   * so cookies, links and iframes all live on exactly one origin. Two
+   * origins for one host would split the session: the login cookie is
+   * Secure when set over HTTPS, and a browser will not let a non-Secure
+   * cookie overwrite it, so a plain-HTTP login after an HTTPS one could
+   * never stick.
+   *
+   * Loopback passes - local tooling talks to 127.0.0.1 over plain HTTP -
    * and an empty canonical host keeps the rule off for installs that
    * have no name. GET/HEAD only: a redirect must never turn a POST into
-   * a GET. */
+   * a GET. Setting the canonical host implies TLS termination exists for
+   * that name (this redirect targets https, port 443). */
   app.use((req, res, next) => {
     const canonical = config.canonicalHost;
     if (!canonical) return next();
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
     const host = String(req.headers.host || '').split(':')[0].toLowerCase();
-    if (!host || host === canonical || host === 'localhost' || host === '127.0.0.1' || host === '[::1]') {
+    if (!host || host === 'localhost' || host === '127.0.0.1' || host === '[::1]') {
       return next();
     }
-    res.redirect(307, `http://${canonical}:${config.port}${req.originalUrl}`);
+    if (host !== canonical || !req.secure) {
+      return res.redirect(307, `https://${canonical}${req.originalUrl}`);
+    }
+    next();
   });
 
 /* The shell page names every view script, so it is the one file that must

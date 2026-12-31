@@ -80,9 +80,11 @@ const defaults = {
   publicIp: '',
 
   // The panel's canonical hostname (e.g. panel.example.com): opening the
-  // panel by IP - or any other name - answers with a redirect here, so
-  // cookies, links and iframes all live on exactly one origin. Empty =
-  // the rule is off and every host keeps working, as before.
+  // panel by IP - or by the name over plain HTTP - answers with a redirect
+  // to the HTTPS name, so there is exactly one origin for cookies, links
+  // and iframes. Setting it implies TLS termination exists for that name
+  // (the redirect targets https on port 443). Empty = the rule is off and
+  // every host keeps working, as before.
   canonicalHost: process.env.PANEL_CANONICAL_HOST || '',
 
   // The webmail's hostname (e.g. webmail.example.com): every Webmail link
