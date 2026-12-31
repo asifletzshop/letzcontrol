@@ -269,13 +269,38 @@ app.use((req, res, next) => {
   const sameHost = frameHost
     ? ` http://${frameHost} https://${frameHost} http://${frameHost}:${wlPort}`
     : '';
+  /* The webmail embeds this panel (its unified menu) and is itself
+   * embedded by it (the Webmail admin view): whichever name either side
+   * is opened by has to be spelled out - Chrome does not extend a
+   * port-less source to a non-default port, and hosts differ. */
+  const webmailSrc = config.webmailHost
+    ? ` http://${config.webmailHost}:${wlPort}`
+    : '';
   const loopback = ` http://127.0.0.1 http://127.0.0.1:${wlPort} http://localhost http://localhost:${wlPort}`;
   res.setHeader(
     'Content-Security-Policy',
-    `frame-ancestors 'self'${sameHost}${loopback}`
+    `frame-ancestors 'self'${sameHost}${webmailSrc}${loopback}`
   );
   next();
 });
+
+  /* One address only. The panel has a name now (PANEL_CANONICAL_HOST):
+   * opening it by IP splits every cookie, link and iframe across two
+   * origins, so anything that is not the canonical name answers with a
+   * redirect to it. Loopback passes - local tooling talks to 127.0.0.1 -
+   * and an empty canonical host keeps the rule off for installs that
+   * have no name. GET/HEAD only: a redirect must never turn a POST into
+   * a GET. */
+  app.use((req, res, next) => {
+    const canonical = config.canonicalHost;
+    if (!canonical) return next();
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    const host = String(req.headers.host || '').split(':')[0].toLowerCase();
+    if (!host || host === canonical || host === 'localhost' || host === '127.0.0.1' || host === '[::1]') {
+      return next();
+    }
+    res.redirect(307, `http://${canonical}:${config.port}${req.originalUrl}`);
+  });
 
 /* The shell page names every view script, so it is the one file that must
  * never come from an old copy.

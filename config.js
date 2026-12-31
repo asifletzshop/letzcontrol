@@ -79,6 +79,26 @@ const defaults = {
   // Leave empty to auto-detect the first non-loopback IPv4 address.
   publicIp: '',
 
+  // The panel's canonical hostname (e.g. panel.example.com): opening the
+  // panel by IP - or any other name - answers with a redirect here, so
+  // cookies, links and iframes all live on exactly one origin. Empty =
+  // the rule is off and every host keeps working, as before.
+  canonicalHost: process.env.PANEL_CANONICAL_HOST || '',
+
+  // The webmail's hostname (e.g. webmail.example.com): every Webmail link
+  // points here instead of this box's IP, and it is an origin the panel's
+  // frame-ancestors must allow. Empty = links use this box's IP.
+  webmailHost: process.env.WEBMAIL_HOST || '',
+
+  // Where the webmail answers: its configured hostname when there is one,
+  // the given IP otherwise. Shared by every place that builds a webmail
+  // link (status, the handoff endpoint, the /webmail alias hint).
+  webmailUrl(ip) {
+    return this.webmailHost
+      ? `http://${this.webmailHost}:${this.ports.letzmail}`
+      : `http://${ip}:${this.ports.letzmail}`;
+  },
+
   // Directories the file manager is allowed to touch
   fileManagerRoots: ['/'],
 
