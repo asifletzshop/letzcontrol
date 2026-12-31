@@ -218,6 +218,9 @@ window.MailView = (() => {
           svcRow('Postfix', svc.postfix, 'SMTP · queues'),
           svcRow('Dovecot', svc.dovecot, 'IMAP · POP3'),
           svcRow('OpenDKIM', svc.opendkim, 'signs outgoing mail'),
+          svc.rspamd !== undefined ? svcRow('rspamd', svc.rspamd, 'spam · phishing · scoring') : null,
+          svc.clamav !== undefined ? svcRow('ClamAV', svc.clamav, 'virus scanning') : null,
+          svc.fail2ban !== undefined ? svcRow('fail2ban', svc.fail2ban, 'bans brute-force IPs') : null,
           status.webmail.installed
             ? svcRow('Webmail', status.webmail.state, 'LetzMail')
             : null));
@@ -266,6 +269,7 @@ window.MailView = (() => {
 
       box.appendChild(ui.el('div', { class: 'ops-grid', style: 'margin-bottom:16px' }, health, client));
       box.appendChild(relay);
+      if (svc.rspamd !== undefined) box.appendChild(filterCard(svc));
       box.appendChild(relayConfigCard(root, me));
       box.appendChild(trackingCard());
       if (queueCount) box.appendChild(queueCard(root, me, status.queue));
@@ -446,6 +450,26 @@ window.MailView = (() => {
     card.appendChild(ui.el('div', { class: 'toolbar', style: 'gap:8px' }, input, go));
     card.appendChild(out);
     return card;
+  }
+
+  /* What the filter does, in the operator's terms: rspamd's stock
+   * thresholds (measured on this box: add_header at 6, reject at 15), the
+   * folder the webmail files marked mail into, and viruses refused
+   * outright. Shown only where rspamd is installed. */
+  function filterCard(svc) {
+    const ok = svc.rspamd === 'active';
+    const clamav = svc.clamav;
+    return ui.el('div', {
+      class: 'card',
+      style: `margin-bottom:16px;border-left:4px solid ${ok ? 'var(--accent)' : 'var(--amber)'}`
+    },
+      ui.el('h3', {}, '🛡 Spam & virus filtering'),
+      ui.el('p', { class: 'text-dim', style: 'font-size:13px;margin:0' },
+        ok
+          ? 'Inbound mail is scored by rspamd before it reaches a mailbox: messages scoring 6+ arrive '
+            + 'marked X-Spam and the webmail files them into the Spam folder; 15+ is refused at the door, '
+            + `with the reason given to the sending server.${clamav === 'active' ? ' ClamAV scans attachments and refuses anything infected.' : ''}`
+          : 'rspamd is not running - inbound mail arrives unscored. Start it to re-enable filtering.'));
   }
 
   /* The outgoing relay, editable: set host + SMTP login, test the
