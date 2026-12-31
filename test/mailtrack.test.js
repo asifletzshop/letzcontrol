@@ -46,16 +46,19 @@ test('a deferred message carries the remote server\'s words', () => {
   assert.match(ev.detail, /450 4\.2\.1/, 'the parenthesised reason is extracted');
 });
 
-test('journal-format lines (ISO timestamp) parse too', () => {
+test('journal-format lines (ISO timestamp, fractional seconds) parse too', () => {
+  /* rsyslog writes RFC3339 with microseconds - the exact shape in
+   * /var/log/mail.log on the live box; a regex without the fraction
+   * matched nothing and the first tracking search came back empty. */
   const ev = mail.parseMailLogLine(
-    '2027-01-01T03:11:22+05:30 AMS915356 dovecot[4242]: '
+    '2027-01-01T03:11:22.533169+05:30 AMS915356 dovecot[4242]: '
     + 'imap-login: Aborted login (auth failed, 1 attempts in 2 secs): '
     + 'user=<someone@example.com>, method=PLAIN, rip=198.51.100.7'
   );
   assert.ok(ev);
   assert.equal(ev.unit, 'dovecot');
   assert.equal(ev.user, 'someone@example.com');
-  assert.ok(ev.ts.startsWith('2027-01-01'));
+  assert.ok(ev.ts.startsWith('2027-01-01T03:11:22.533169'), 'the fractional timestamp survives');
 });
 
 test('anything that is not a syslog line returns null, never throws', () => {
