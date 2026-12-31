@@ -73,7 +73,7 @@ window.DnsView = (() => {
     const rows = data.zones.map((z) => ui.el('tr', {},
       ui.el('td', {}, ui.el('strong', {}, z.domain)),
       ui.el('td', {}, String(z.records.length)),
-      statusCell(z),
+      statusCell(z, root, me),
       me.role === 'admin' ? ui.el('td', { class: 'text-dim' }, z.owner) : null,
       ui.el('td', { class: 'text-dim' }, new Date(z.createdAt).toLocaleDateString()),
       ui.el('td', {},
@@ -113,7 +113,7 @@ window.DnsView = (() => {
     unknown: ['gray', 'Unknown']
   };
 
-  function statusCell(z) {
+  function statusCell(z, root, me) {
     const s = z.status;
     if (!s) return ui.el('td', {}, ui.badge('…', 'gray'));
     const [color, label] = STATUS_BADGES[s.state] || ['gray', s.state];
@@ -128,6 +128,21 @@ window.DnsView = (() => {
     if (s.state === 'stale' && s.serialLive != null && s.serialLocal != null) {
       cell.appendChild(ui.el('div', { class: 'text-dim', style: 'font-size:11px' },
         `serial ${s.serialLive} live → ${s.serialLocal} here`));
+    }
+    /* The file is derived from the records the db already holds, so a
+     * vanished file is one click from regenerated - which also clears the
+     * SERVFAIL the broken zone causes for its whole subtree here. */
+    if (s.state === 'missing-file') {
+      const fix = ui.el('button', { class: 'btn btn-sm', style: 'margin-top:4px' }, '🛠 Rebuild');
+      fix.onclick = async () => {
+        fix.disabled = true;
+        try {
+          await api.post(`/dns/zones/${z.id}/rebuild`);
+          ui.toast(`Zone file for ${z.domain} regenerated`);
+          load(root, me);
+        } catch (e) { ui.toast(e.message, true); fix.disabled = false; }
+      };
+      cell.appendChild(fix);
     }
     return cell;
   }
