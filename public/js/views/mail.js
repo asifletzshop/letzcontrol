@@ -266,6 +266,8 @@ window.MailView = (() => {
 
       box.appendChild(ui.el('div', { class: 'ops-grid', style: 'margin-bottom:16px' }, health, client));
       box.appendChild(relay);
+      box.appendChild(relayConfigCard(root, me));
+      box.appendChild(trackingCard());
       if (queueCount) box.appendChild(queueCard(root, me, status.queue));
       dnsCard(box, me, sites, status);
       return box;
@@ -326,7 +328,201 @@ window.MailView = (() => {
         load(root, me);
       } catch (e) { ui.toast(e.message, true); flush.disabled = false; }
     };
-    card.appendChild(flush);
+    const manage = ui.el('button', { class: 'btn btn-sm', style: 'margin-top:10px;margin-left:8px' }, '📋 Manage queue');
+    manage.onclick = () => queueManageModal(root, me);
+    card.appendChild(ui.el('div', {}, flush, manage));
+    return card;
+  }
+
+  /* The full queue with per-message actions: hold, requeue, delete. The
+   * card above shows what is waiting; this is what to do about one of
+   * them - postsuper's four verbs, and the only sensible answers to
+   * "this message is stuck". */
+  async function queueManageModal(root, me) {
+    const body = ui.el('div', {});
+    const actions = ui.el('div', { class: 'modal-actions' });
+    const close = ui.el('button', { class: 'btn' }, 'Close');
+    actions.appendChild(close);
+    const m = ui.modal({ title: 'Mail queue', body });
+    close.onclick = m.close;
+    body.appendChild(ui.el('div', { class: 'text-dim' }, 'Loading the queue…'));
+
+    let data;
+    try {
+      data = await api.get('/mail/queue');
+    } catch (e) {
+      body.innerHTML = '';
+      body.appendChild(ui.el('div', { class: 'banner' }, e.message));
+      body.appendChild(actions);
+      return;
+    }
+    body.innerHTML = '';
+    if (!data.count) {
+      body.appendChild(ui.el('div', { class: 'text-dim' }, 'The queue is empty - nothing is waiting to go out.'));
+    }
+    for (const msg of data.messages) {
+      const row = ui.el('div', { class: 'card', style: 'margin-bottom:10px' },
+        ui.el('div', { style: 'display:flex;gap:10px;align-items:baseline;flex-wrap:wrap' },
+          ui.el('span', { class: 'mono', style: 'font-size:12px;font-weight:600' }, msg.id),
+          ui.el('span', { class: 'text-dim', style: 'font-size:12px' },
+            `${bytes(msg.size)} · from ${msg.sender || '(none)'} · ${ago(msg.arrivedAt)}`)),
+        ...msg.recipients.map((r) => ui.el('div', { style: 'font-size:12.5px;margin-top:4px' },
+          ui.el('span', { class: 'mono' }, r.address),
+          r.reason ? ui.el('span', { class: 'text-dim' }, ` — ${r.reason}`) : null)));
+      const bar = ui.el('div', { class: 'toolbar', style: 'gap:6px;margin-top:8px' });
+      for (const [label, act, danger] of [['⏸ Hold', 'hold', false], ['▶ Requeue', 'requeue', false], ['🗑 Delete', 'delete', true]]) {
+        const b = ui.el('button', { class: 'btn btn-sm' + (danger ? ' btn-danger' : '') }, label);
+        b.onclick = async () => {
+          if (act === 'delete' && !(await ui.confirmBox(
+            `Delete message ${msg.id}? It will not be delivered.`, { okText: 'Delete' }))) return;
+          b.disabled = true;
+          try {
+            const r = await api.post(`/mail/queue/${msg.id}/action`, { action: act });
+            ui.toast(r.output || `${act} done`);
+            m.close();
+            queueManageModal(root, me);
+            load(root, me);
+          } catch (e) { ui.toast(e.message, true); b.disabled = false; }
+        };
+        bar.appendChild(b);
+      }
+      row.appendChild(bar);
+      body.appendChild(row);
+    }
+    body.appendChild(actions);
+  }
+
+  /* Message tracking: the delivery log, searched. "Did my mail arrive?"
+   * answered with the receiving server's own words, newest first. */
+  function trackingCard() {
+    const card = ui.el('div', { class: 'card', style: 'margin-bottom:16px' });
+    card.appendChild(ui.el('h3', {}, '🔎 Message tracking'));
+    card.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:13px;margin:0 0 10px' },
+      'Search the delivery log by address, domain or queue id - what happened to the mail, '
+      + 'and what the receiving server said.'));
+    const input = ui.el('input', { type: 'text', placeholder: 'recipient@example.com, a domain, or a queue id' });
+    input.style.flex = '1';
+    const go = ui.el('button', { class: 'btn btn-primary' }, 'Search');
+    const out = ui.el('div', { style: 'margin-top:10px' });
+    const search = async () => {
+      const q = input.value.trim();
+      if (q.length < 3) { ui.toast('Type at least 3 characters', true); return; }
+      out.innerHTML = '';
+      out.appendChild(ui.el('div', { class: 'text-dim' }, 'Searching…'));
+      go.disabled = true;
+      try {
+        const r = await api.get(`/mail/tracking?q=${encodeURIComponent(q)}`);
+        out.innerHTML = '';
+        if (!r.events.length) {
+          out.appendChild(ui.el('div', { class: 'text-dim' }, `Nothing in ${r.source} matches "${q}".`));
+          return;
+        }
+        out.appendChild(ui.el('div', { class: 'text-dim', style: 'font-size:12px;margin-bottom:6px' },
+          `${r.total} matching line(s) from ${r.source} - newest first:`));
+        const rows = r.events.map((e) => ui.el('tr', {},
+          ui.el('td', { class: 'text-dim', style: 'white-space:nowrap;font-size:11px;vertical-align:top' },
+            (e.ts || '').replace(/\s+[\d:]+$/, (x) => x)),
+          ui.el('td', { style: 'vertical-align:top' },
+            e.status
+              ? ui.badge(e.status, e.status === 'sent' ? 'green' : e.status === 'deferred' ? 'yellow' : e.status === 'bounced' ? 'red' : 'blue')
+              : ui.badge((e.unit || '').split('/').pop(), 'gray')),
+          ui.el('td', { class: 'mono', style: 'font-size:11.5px;word-break:break-all' },
+            e.queueId ? `${e.queueId} ` : '',
+            e.to ? `→ ${e.to} ` : '',
+            e.from ? `← ${e.from} ` : '',
+            e.user ? `user ${e.user} ` : '',
+            ui.el('span', { class: 'text-dim', style: 'font-family:inherit' },
+              `${e.relay ? `(${e.relay}) ` : ''}${e.detail ? e.detail + ' — ' : ''}${e.message.slice(0, 160)}`))));
+        out.appendChild(ui.el('div', { class: 'table-wrap' },
+          ui.el('table', {}, ui.el('tbody', {}, ...rows))));
+      } catch (e) {
+        out.innerHTML = '';
+        out.appendChild(ui.el('div', { class: 'banner' }, e.message));
+      }
+      go.disabled = false;
+    };
+    go.onclick = search;
+    input.onkeydown = (e) => { if (e.key === 'Enter') search(); };
+    card.appendChild(ui.el('div', { class: 'toolbar', style: 'gap:8px' }, input, go));
+    card.appendChild(out);
+    return card;
+  }
+
+  /* The outgoing relay, editable: set host + SMTP login, test the
+   * handshake without sending anything. The Outbound card above stays
+   * the measurement; this is the control. */
+  function relayConfigCard(root, me) {
+    const card = ui.el('div', { class: 'card', style: 'margin-bottom:16px' });
+    card.appendChild(ui.el('h3', {}, '🔗 Outgoing relay'));
+    const body = ui.el('div', {});
+    card.appendChild(body);
+
+    const render = async () => {
+      body.innerHTML = '';
+      let st;
+      try {
+        st = await api.get('/mail/relay');
+      } catch (e) {
+        body.appendChild(ui.el('div', { class: 'banner' }, e.message));
+        return;
+      }
+      body.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:13px;margin:0 0 10px' },
+        st.relayhost
+          ? `Sending through ${st.relayhost}${st.auth ? ` with login ${st.user}` : ' without a login'}. `
+            + 'The Outbound card above shows whether it answers.'
+          : 'No relay configured: this server delivers directly. '
+            + 'Set one when your provider requires SMTP authentication, or when port 25 is blocked.'));
+
+      const hostIn = ui.el('input', { type: 'text', placeholder: '[smtp.provider.com]:587', value: st.relayhost || '' });
+      const userIn = ui.el('input', { type: 'text', placeholder: st.user || 'SMTP username (optional)', value: st.user || '' });
+      const passIn = ui.el('input', { type: 'password', placeholder: st.auth ? '(password kept - type to change)' : 'SMTP password (optional)' });
+      const save = ui.el('button', { class: 'btn btn-primary' }, 'Save relay');
+      const test = ui.el('button', { class: 'btn' }, '🧪 Test connection');
+      const out = ui.el('div', { style: 'margin-top:8px' });
+
+      body.appendChild(ui.el('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px' },
+        ui.el('label', {}, 'Relay (empty = direct delivery)', hostIn),
+        ui.el('label', {}, 'Username', userIn),
+        ui.el('label', {}, 'Password', passIn)));
+      body.appendChild(ui.el('div', { class: 'toolbar', style: 'gap:8px;margin-top:8px' }, save, test));
+      body.appendChild(out);
+
+      save.onclick = async () => {
+        save.disabled = true;
+        try {
+          const r = await api.post('/mail/relay', {
+            relayhost: hostIn.value,
+            user: userIn.value.trim(),
+            password: passIn.value,
+            previousRelayhost: st.relayhost
+          });
+          ui.toast(r.relayhost ? `Relay set: ${r.relayhost}` : 'Relay cleared - direct delivery');
+          render();
+        } catch (e) { ui.toast(e.message, true); save.disabled = false; }
+      };
+      test.onclick = async () => {
+        test.disabled = true;
+        out.innerHTML = '';
+        out.appendChild(ui.el('div', { class: 'text-dim' }, 'Talking to the relay (no message is sent)…'));
+        try {
+          const r = await api.post('/mail/relay/test', {});
+          out.innerHTML = '';
+          for (const s of r.steps) {
+            out.appendChild(ui.el('div', { style: 'font-size:12.5px;margin-top:3px' },
+              `${s.ok ? '✅' : '❌'} ${s.step}: ${s.detail}`));
+          }
+          out.appendChild(ui.el('div', {
+            class: r.ok ? 'text-dim' : 'banner',
+            style: 'font-size:12.5px;margin-top:6px'
+          }, r.note || (r.ok ? 'The relay accepted the handshake.' : 'The handshake failed.')));
+        } catch (e) {
+          out.innerHTML = '';
+          out.appendChild(ui.el('div', { class: 'banner' }, e.message));
+        }
+        test.disabled = false;
+      };
+    };
+    render();
     return card;
   }
 
@@ -410,7 +606,7 @@ window.MailView = (() => {
             ? ui.el('span', { class: 'text-dim', style: 'font-size:12px' }, `· ${bytes(storage[domain])} stored`)
             : null,
           ui.el('span', { class: 'spacer' }),
-          readinessBadge(domain));
+          readinessBadge(domain, root, me));
         group.appendChild(head);
         group.appendChild(mailboxTable(root, me, list, webmailUrl, sites));
         box.appendChild(group);
@@ -420,9 +616,12 @@ window.MailView = (() => {
     return box;
   }
 
-  /** The per-domain readiness badge, fetched once and cached. */
+  /** The per-domain readiness badge, fetched once and cached. When the
+   *  RFC mailboxes are what is missing, the badge offers to create them
+   *  right there - postmaster@ is also where DMARC reports are addressed,
+   *  so the warning is not just compliance paperwork. */
   const readinessCache = new Map();
-  function readinessBadge(domain) {
+  function readinessBadge(domain, root, me) {
     const badge = ui.el('span', { class: 'readiness' }, ui.el('span', { class: 'dot idle' }), 'checking…');
     const cached = readinessCache.get(domain);
     if (cached && Date.now() - cached.at < 60_000) { paint(cached.data); return badge; }
@@ -439,6 +638,38 @@ window.MailView = (() => {
       badge.appendChild(ui.el('span', { class: 'dot ' + (d.ready ? 'ok' : 'warn') }));
       badge.appendChild(document.createTextNode(d.ready ? 'mail is set up' : `${d.checks.filter((c) => !c.ok).length} thing(s) to fix`));
       badge.title = d.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}${c.detail ? ' — ' + c.detail : ''}`).join('\n');
+      const rfcCheck = (d.checks || []).find((c) => c.key === 'rfc');
+      if (rfcCheck && !rfcCheck.ok) {
+        const fix = ui.el('button', { class: 'btn btn-sm', style: 'margin-left:8px' }, '🛠 Create postmaster + abuse');
+        fix.onclick = async () => {
+          fix.disabled = true;
+          try {
+            const r = await api.post('/mail/mailboxes/rfc', { domain });
+            const addrs = Object.keys(r.created || {});
+            if (!addrs.length) {
+              ui.toast(r.failed && r.failed.length ? `Could not create: ${r.failed.join(', ')}` : 'Both already exist');
+            } else {
+              const actions = ui.el('div', { class: 'modal-actions' });
+              const m2 = ui.modal({
+                title: 'RFC mailboxes created',
+                body: ui.el('div', {},
+                  ui.el('p', { class: 'text-dim' },
+                    'Save these passwords now - they are shown once. Both are ordinary mailboxes: '
+                    + 'sign in with them, or reset their passwords from the list at any time.'),
+                  ...addrs.map((a) => ui.el('div', { class: 'mono', style: 'font-size:12.5px;word-break:break-all;margin-top:6px' },
+                    `${a}  ·  ${r.created[a].password}${r.created[a].webmail ? '' : '   (webmail sign-in not provisioned)'}`)),
+                  actions)
+              });
+              const ok = ui.el('button', { class: 'btn btn-primary' }, 'I have saved them');
+              ok.onclick = m2.close;
+              actions.appendChild(ok);
+            }
+            readinessCache.delete(domain);
+            load(root, me);
+          } catch (e) { ui.toast(e.message, true); fix.disabled = false; }
+        };
+        badge.appendChild(fix);
+      }
     }
     return badge;
   }
