@@ -73,7 +73,19 @@ async function ingestParsedMessage(userId, account, parsed, externalId) {
     .prepare('SELECT id FROM messages WHERE user_id = ? AND external_id = ?')
     .get(userId, externalId);
   if (exists) return false;
-  const inbox = getFolderByRole(userId, 'inbox');
+  /* rspamd marks spam with X-Spam: yes (its add_header action, score >= 6).
+   * This sync reads INBOX only, so this is where spam is caught: filing it
+   * into the account's Spam folder here. A dovecot-side folder move would
+   * be invisible - the account's other folders live in this database, not
+   * in the maildir - and the message would simply disappear from view.
+   * headers is a Map in mailparser; tolerate a plain object too. */
+  const rawSpam = parsed.headers instanceof Map
+    ? parsed.headers.get('x-spam')
+    : parsed.headers?.['x-spam'];
+  const spamFlagged = (Array.isArray(rawSpam) ? rawSpam : rawSpam ? [rawSpam] : [])
+    .some((v) => /^(yes|true)$/i.test(String(v).trim()));
+  const inbox = (spamFlagged ? getFolderByRole(userId, 'spam') : null)
+    || getFolderByRole(userId, 'inbox');
   if (!inbox) return false;
   const fromAddr = parsed.from?.value?.[0] || {};
   const fromName = fromAddr.name || String(fromAddr.address || 'Unknown sender').split('@')[0];
