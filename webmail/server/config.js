@@ -54,3 +54,8 @@ export const MAIL_DB = {
  * included, and the panel session rides along on the shared host). Empty
  * = the client derives http://<host>:2087 from the current page. */
 export const PANEL_ORIGIN = process.env.PANEL_ORIGIN || '';
+
+/* The webmail's canonical hostname (e.g. webmail.example.com): opening
+ * it by IP answers with a redirect here, so links, cookies and the
+ * panel's frames all live on one origin. Empty = off (IP keeps working). */
+export const CANONICAL_HOST = process.env.WEBMAIL_CANONICAL_HOST || '';

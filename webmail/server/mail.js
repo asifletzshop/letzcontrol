@@ -1,4 +1,8 @@
 import express from 'express';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
+import dnsPromises from 'node:dns/promises';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
 import contentDisposition from 'content-disposition';
@@ -23,10 +27,35 @@ import {
 
 export const mailRouter = express.Router();
 
+export { isLoopback };
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
 });
+
+/* A relay on this machine is our own Postfix, whose certificate is the
+ * snakeoil one - self-signed and named for the hostname, so it can never
+ * validate against 127.0.0.1. nodemailer verifies by default, rejects it,
+ * and the connection dies at STARTTLS: every send failed with
+ * "self-signed certificate" and the message stayed a draft. Both port 25
+ * and port 587 fail identically, which is why this is about the peer and
+ * not the port.
+ *
+ * Verifying a certificate proves nothing when the peer is this machine over
+ * loopback - there is no network in between for anyone to occupy - so it is
+ * skipped there and ONLY there. A relay on any other host keeps nodemailer's
+ * default verification, because that is a real connection across a network
+ * where the certificate is the only thing saying who answered. */
+function isLoopback(host) {
+  const h = String(host || '').trim().toLowerCase();
+  if (h === 'localhost' || h === '::1' || h === '[::1]') return true;
+  /* net.isIP first: a bare /^127\./ would also match a hostname such as
+   * 127.0.0.1.example.com, which is a name on the public internet and must
+   * be verified like any other. */
+  if (net.isIPv4(h)) return Number(h.split('.')[0]) === 127;
+  return false;
+}
 
 const transporter = smtpConfigured
   ? nodemailer.createTransport({
@@ -37,6 +66,7 @@ const transporter = smtpConfigured
       connectionTimeout: 15000,
       greetingTimeout: 15000,
       socketTimeout: 30000,
+      ...(isLoopback(SMTP.host) ? { tls: { rejectUnauthorized: false } } : {}),
     })
   : null;
 
@@ -119,6 +149,231 @@ function serializeListMessage(row, labels = []) {
   };
 }
 
+/* ---------------------------------------------------------------------------
+ * Remote image proxy
+ *
+ * A webmail page is served over HTTPS - mail.rozanabill.info 301s http to
+ * https - but a meaningful minority of emails embed their images over plain
+ * http://: 1,539 of the 41,364 image references in this installation. The
+ * browser auto-upgrades those, and where the origin has no TLS (most
+ * marketing and bank senders have none) the image is blocked as mixed
+ * content. The email renders perfectly for its sender and arrives imageless
+ * here.
+ *
+ * Those references are rewritten to a same-origin endpoint that fetches the
+ * original and returns it as an image. The browser then makes an https
+ * request to its own origin and the mixed-content rule never applies. It
+ * also sends OUR referer rather than the reader's, which is what gets past
+ * referer-based hotlink protection.
+ *
+ * The URL comes from message content, so it is attacker-controlled: this is
+ * an SSRF surface and is treated as one. Only http and https are allowed;
+ * every address is resolved and checked BEFORE anything is dialled; and the
+ * connection is pinned to the address that was checked rather than to a
+ * second lookup, so DNS rebinding cannot swap it afterwards. Redirects are
+ * followed by hand, each hop re-checked the same way.
+ * ------------------------------------------------------------------------ */
+
+const IMAGE_PROXY_TIMEOUT = 8000;
+const IMAGE_PROXY_MAX_BYTES = 5 * 1024 * 1024;
+const IMAGE_PROXY_MAX_REDIRECTS = 3;
+
+/** An address this machine must never be asked to connect to. */
+export function isPrivateAddress(ip) {
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    if (a === 0 || a === 10 || a === 127) return true; // this network, private, loopback
+    if (a === 169 && b === 254) return true; // link-local - cloud metadata lives here
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // carrier-grade NAT
+    if (a >= 224) return true; // multicast and reserved
+    return false;
+  }
+  if (net.isIPv6(ip)) {
+    const h = ip.toLowerCase().replace(/^\[|\]$/g, '');
+    if (h === '::' || h === '::1') return true;
+    if (/^fe[89ab]/.test(h)) return true; // link-local
+    if (/^f[cd]/.test(h)) return true; // unique local
+    if (/^ff/.test(h)) return true; // multicast
+    if (h.startsWith('::ffff:')) return isPrivateAddress(h.slice(7)); // v4-mapped
+    return false;
+  }
+  return true; // not an address at all - refuse rather than guess
+}
+
+/**
+ * Resolve a URL's host and prove every address it names is public.
+ * Returns { url, addresses }, or null when it must not be fetched.
+ */
+export async function publicTarget(rawUrl) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (!url.hostname) return null;
+
+  let addresses;
+  if (net.isIP(url.hostname)) {
+    if (isPrivateAddress(url.hostname)) return null;
+    addresses = [{ address: url.hostname, family: net.isIPv6(url.hostname) ? 6 : 4 }];
+  } else {
+    try {
+      addresses = await dnsPromises.lookup(url.hostname, { all: true });
+    } catch {
+      return null;
+    }
+    if (!addresses.length) return null;
+    for (const a of addresses) if (isPrivateAddress(a.address)) return null;
+  }
+  return { url, addresses };
+}
+
+/** GET an image, dialling the address that was already checked. */
+export function requestImage(target) {
+  return new Promise((resolve) => {
+    const lib = target.url.protocol === 'https:' ? https : http;
+    let settled = false;
+    const done = (value) => {
+      if (!settled) {
+        settled = true;
+        resolve(value);
+      }
+    };
+    const req = lib.request(
+      target.url,
+      {
+        method: 'GET',
+        /* Connect to the address publicTarget() validated instead of letting
+         * the socket resolve the name again: otherwise a second DNS answer
+         * could point somewhere private after the check was made.
+         *
+         * Both callback shapes have to be honoured. Node 20+ enables
+         * autoSelectFamily by default, which asks for `all: true` and expects
+         * an ARRAY of {address, family}; answering with the single-address
+         * form it used to want produced "ERR_INVALID_IP_ADDRESS: Invalid IP
+         * address: undefined" and every proxy fetch failed. */
+        lookup: (_host, opts, cb) => {
+          const list = target.addresses.map((a) => ({ address: a.address, family: a.family }));
+          if (opts && opts.all) return cb(null, list);
+          return cb(null, list[0].address, list[0].family);
+        },
+        timeout: IMAGE_PROXY_TIMEOUT,
+        headers: {
+          'user-agent': 'LetzMail/1.0',
+          accept: 'image/*,*/*;q=0.8',
+          /* Identity only: a compressed body would have to be decoded before
+           * its size could be checked, which is exactly the amplification a
+           * size limit exists to prevent. */
+          'accept-encoding': 'identity',
+        },
+      },
+      (res) => done({ res })
+    );
+    req.setTimeout(IMAGE_PROXY_TIMEOUT, () => req.destroy(new Error('timed out')));
+    req.on('error', (err) => done({ error: err }));
+    req.end();
+  });
+}
+
+/**
+ * Read a response body with a hard ceiling. Returns null when it is larger
+ * than the ceiling, so a hostile server cannot stream gigabytes at us.
+ */
+async function readCapped(res) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of res) {
+    total += chunk.length;
+    if (total > IMAGE_PROXY_MAX_BYTES) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+mailRouter.get('/image-proxy', async (req, res) => {
+  const raw = String(req.query.url || '');
+  if (!raw || raw.length > 2048) throw httpError(400, 'No image URL given.');
+
+  let target = await publicTarget(raw);
+  if (!target) throw httpError(400, 'That address cannot be fetched.');
+
+  let up = null;
+  for (let hop = 0; hop <= IMAGE_PROXY_MAX_REDIRECTS; hop++) {
+    const result = await requestImage(target);
+    if (result.error || !result.res) throw httpError(502, 'The image could not be fetched.');
+    up = result.res;
+
+    const status = up.statusCode || 0;
+    if (status >= 300 && status < 400 && up.headers.location) {
+      up.resume(); // drain it before starting the next hop
+      let next;
+      try {
+        next = new URL(up.headers.location, target.url);
+      } catch {
+        throw httpError(502, 'That redirect could not be followed.');
+      }
+      const checked = await publicTarget(next.href);
+      if (!checked) throw httpError(400, 'That redirect points somewhere that cannot be fetched.');
+      target = checked;
+      up = null;
+      continue;
+    }
+    break;
+  }
+  if (!up) throw httpError(502, 'The image could not be fetched.');
+
+  const status = up.statusCode || 0;
+  const type = String(up.headers['content-type'] || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+
+  if (status !== 200) {
+    up.resume();
+    throw httpError(502, `The image server answered ${status}.`);
+  }
+  /* Only images. Without this the endpoint is an open relay for anything at
+   * all, which turns a convenience into a way to pull arbitrary content
+   * through this origin. */
+  if (!type.startsWith('image/')) {
+    up.resume();
+    throw httpError(502, 'That address is not an image.');
+  }
+
+  const body = await readCapped(up);
+  if (!body) throw httpError(502, 'That image is too large.');
+
+  res.status(200);
+  res.setHeader('Content-Type', type);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  /* The bytes came from a stranger's server; nothing on this page should be
+   * able to treat them as anything but an image. */
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Content-Length', String(body.length));
+  res.end(body);
+});
+
+/**
+ * Point plain-http images at the proxy.
+ *
+ * Only `src` is touched: an `href` to an http:// page is an ordinary link
+ * and must keep working. The quote group is optional so unquoted sources are
+ * handled too, and it is back-referenced so the original quoting survives.
+ */
+export function proxyHttpImages(html) {
+  if (typeof html !== 'string' || html.indexOf('http://') === -1) return html;
+  return html.replace(
+    /(\ssrc\s*=\s*)(["']?)http:\/\/([^"'>\s]*)\2/gi,
+    (_m, prefix, quote, url) =>
+      `${prefix}${quote}/api/mail/image-proxy?url=${encodeURIComponent(`http://${url}`)}${quote}`
+  );
+}
+
 function serializeFullMessage(row) {
   const attachments = db
     .prepare('SELECT * FROM attachments WHERE message_id = ? ORDER BY id ASC')
@@ -129,7 +384,11 @@ function serializeFullMessage(row) {
     ...serializeListMessage(row, labels),
     cc: parseJsonArray(row.cc_json),
     bcc: parseJsonArray(row.bcc_json),
-    bodyHtml: row.body_html,
+    /* Rewritten on the way out rather than in the database: the proxy is a
+     * serving concern, and storing it would mean a migration over 5,649
+     * messages to change a URL that only matters when this page is read over
+     * https. */
+    bodyHtml: proxyHttpImages(row.body_html),
     bodyText: row.body_text,
     folder: { id: row.folder_id, name: row.folder_name, role: row.folder_role },
     attachments,

@@ -2,7 +2,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NODE_ENV, PORT, ROOT, MAX_UPLOAD_BYTES, smtpConfigured, PANEL_ORIGIN } from './config.js';
+import { NODE_ENV, PORT, ROOT, MAX_UPLOAD_BYTES, smtpConfigured, PANEL_ORIGIN, CANONICAL_HOST } from './config.js';
 import { db } from './db.js';
 import { attachUser, authRouter, requireAuth } from './auth.js';
 import { mailRouter, processScheduledMessages } from './mail.js';
@@ -27,6 +27,28 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
+/* One address for RAW IP access (WEBMAIL_CANONICAL_HOST): opening the
+ * webmail by IP answers with a redirect to its name. This webmail is
+ * deliberately many names, though - every site's mail.<domain> proxies
+ * here - so the rule fires only when the Host is a non-loopback IP
+ * literal: redirecting every other non-canonical host broke exactly
+ * those aliases (mail.<site> bounced to webmail.letzshop.co.in).
+ * Loopback passes for local tooling; an empty canonical host keeps the
+ * rule off. GET/HEAD only. */
+if (CANONICAL_HOST) {
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    const raw = String(req.headers.host || '');
+    const host = (raw.startsWith('[')
+      ? raw.slice(0, raw.indexOf(']') + 1)
+      : raw.split(':')[0]
+    ).toLowerCase();
+    const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith('[');
+    const isLoop = !host || host === 'localhost' || host.startsWith('127.') || host === '[::1]';
+    if (!isIp || isLoop) return next();
+    res.redirect(307, `http://${CANONICAL_HOST}:${PORT}${req.originalUrl}`);
+  });
+}
 /* The control panel provisions a mailbox's webmail account through here.
  * It signs the raw body, so it has to be mounted BEFORE express.json()
  * below, which would otherwise consume the bytes the signature covers. No
@@ -82,13 +104,28 @@ if (fs.existsSync(indexHtml)) {
        * webmail's admin view, so the panel's origin is allowed to frame us
        * (explicit port again - Chrome does not extend a port-less source
        * to a non-default port). */
-      const panelFrame = PANEL_ORIGIN ? ` ${PANEL_ORIGIN}` : '';
+      /* The panel has TWO origins - its HTTPS name and its direct HTTP
+       * port - and it embeds this webmail's admin view from either one,
+       * while the superadmin view embeds the panel back. Both directions
+       * must allow both origins, so they are derived from PANEL_ORIGIN's
+       * host: whichever scheme PANEL_ORIGIN carries, the other one is
+       * added too (explicit port for the HTTP one - Chrome does not
+       * extend a port-less source to a non-default port). An HTTPS panel
+       * page embedding this webmail over plain HTTP would otherwise be
+       * refused by the browser as mixed content. */
       const frameHost = String(req.headers.host || '').split(':')[0];
-      const panelAncestor = PANEL_ORIGIN
-        ? ` ${PANEL_ORIGIN}`
-        : frameHost
-          ? ` http://${frameHost}:2087`
-          : '';
+      const panelOrigins = (() => {
+        if (PANEL_ORIGIN) {
+          let host = '';
+          try { host = new URL(PANEL_ORIGIN).hostname; } catch { /* raw origin only */ }
+          const list = [PANEL_ORIGIN];
+          if (host) list.push(`https://${host}`, `http://${host}:2087`);
+          return [...new Set(list)].map((o) => ` ${o}`).join('');
+        }
+        return frameHost ? ` http://${frameHost}:2087` : '';
+      })();
+      const panelFrame = PANEL_ORIGIN ? panelOrigins : '';
+      const panelAncestor = panelOrigins;
       res.setHeader(
         'Content-Security-Policy',
         `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'${panelAncestor} http://127.0.0.1:2087 http://localhost:2087; form-action 'self'; img-src 'self' data: blob: https: http:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:${panelFrame}`
