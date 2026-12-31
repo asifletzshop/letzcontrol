@@ -35,9 +35,11 @@ window.DnsView = (() => {
       if (zone) return zoneView(root, me, zone, data);
       view = { mode: 'zones' };
     }
+    if (view.mode === 'lookup') return lookupView(root, me, data);
 
     root.appendChild(ui.el('div', { class: 'toolbar' },
       ui.el('button', { class: 'btn btn-primary', onclick: () => newZoneModal(root, me, data) }, '+ New DNS Zone'),
+      ui.el('button', { class: 'btn', onclick: () => { view = { mode: 'lookup' }; load(root, me); } }, '🔍 Lookup'),
       ui.el('span', { class: 'spacer' }),
       ui.el('button', { class: 'btn', onclick: () => load(root, me) }, '↻ Refresh')
     ));
@@ -71,6 +73,7 @@ window.DnsView = (() => {
     const rows = data.zones.map((z) => ui.el('tr', {},
       ui.el('td', {}, ui.el('strong', {}, z.domain)),
       ui.el('td', {}, String(z.records.length)),
+      statusCell(z),
       me.role === 'admin' ? ui.el('td', { class: 'text-dim' }, z.owner) : null,
       ui.el('td', { class: 'text-dim' }, new Date(z.createdAt).toLocaleDateString()),
       ui.el('td', {},
@@ -90,10 +93,112 @@ window.DnsView = (() => {
     root.appendChild(ui.el('div', { class: 'table-wrap' },
       ui.el('table', {},
         ui.el('thead', {}, ui.el('tr', {},
-          ui.el('th', {}, 'Domain'), ui.el('th', {}, 'Records'),
+          ui.el('th', {}, 'Domain'), ui.el('th', {}, 'Records'), ui.el('th', {}, 'Status'),
           me.role === 'admin' ? ui.el('th', {}, 'Owner') : null,
           ui.el('th', {}, 'Created'), ui.el('th', {}, 'Actions'))),
         ui.el('tbody', {}, ...rows))));
+  }
+
+  /* One glance per zone: file on disk, BIND serving it, and does the
+   * world actually delegate here? "NS elsewhere" is the trap this column
+   * exists for - a zone whose NS points at another provider never sees
+   * the records edited here, no matter how correct they are. */
+  const STATUS_BADGES = {
+    ok: ['green', 'Live here'],
+    stale: ['yellow', 'Serial behind'],
+    'not-delegated': ['yellow', 'NS elsewhere'],
+    'no-ns': ['yellow', 'No NS yet'],
+    'not-loaded': ['red', 'Not loaded'],
+    'missing-file': ['red', 'File missing'],
+    unknown: ['gray', 'Unknown']
+  };
+
+  function statusCell(z) {
+    const s = z.status;
+    if (!s) return ui.el('td', {}, ui.badge('…', 'gray'));
+    const [color, label] = STATUS_BADGES[s.state] || ['gray', s.state];
+    const cell = ui.el('td', {}, ui.badge(label, color));
+    if (s.ns.length) {
+      cell.appendChild(ui.el('div', {
+        class: 'text-dim',
+        style: 'font-size:11px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap',
+        title: 'Nameservers the world uses: ' + s.ns.join(', ')
+      }, 'NS: ' + s.ns.join(', ')));
+    }
+    if (s.state === 'stale' && s.serialLive != null && s.serialLocal != null) {
+      cell.appendChild(ui.el('div', { class: 'text-dim', style: 'font-size:11px' },
+        `serial ${s.serialLive} live → ${s.serialLocal} here`));
+    }
+    return cell;
+  }
+
+  /* Live lookup: the public answer beside this box's own answer. The
+   * verdict is the point - "panel-only" means an edit has not reached
+   * the internet (not delegated here), "world-only" means this box does
+   * not serve the name at all. */
+  function lookupView(root, me, data) {
+    root.appendChild(ui.el('div', { class: 'toolbar' },
+      ui.el('button', { class: 'btn', onclick: () => { view = { mode: 'zones' }; load(root, me); } }, '⬅ All zones'),
+      ui.el('span', { class: 'spacer' }),
+      ui.el('button', { class: 'btn', onclick: () => load(root, me) }, '↻ Refresh')
+    ));
+
+    const nameIn = ui.el('input', {
+      type: 'text', id: 'lookup-name',
+      placeholder: 'example.com, www.example.com, or 1.2.3.4 with type PTR'
+    });
+    nameIn.style.flex = '1';
+    const typeSel = ui.el('select', { id: 'lookup-type' });
+    for (const t of (data.types || ['A']).concat(['PTR', 'SOA'])) typeSel.appendChild(ui.el('option', { value: t }, t));
+    const out = ui.el('div', { style: 'margin-top:16px' });
+
+    const VERDICTS = {
+      match: ['green', '✅ Identical - the world and this server agree'],
+      differs: ['yellow', '⚠️ They differ - the world answers something else than this server'],
+      'world-only': ['blue', '🌐 Only the public internet has this - this server does not serve it'],
+      'panel-only': ['yellow', '🖥 Only this server has it - the world cannot see it (not delegated here?)'],
+      'both-empty': ['gray', '∅ Nothing anywhere - no such name'],
+      unknown: ['gray', '❓ Could not compare - a resolver did not answer']
+    };
+
+    const col = (title, side) => ui.el('div', { class: 'card', style: 'flex:1;min-width:260px;margin:0' },
+      ui.el('h3', {}, title),
+      side.ok
+        ? (side.records.length
+          ? ui.el('div', { class: 'mono', style: 'white-space:pre-wrap;word-break:break-all;font-size:12px' },
+            side.records.join('\n'))
+          : ui.el('div', { class: 'text-dim' }, side.nxdomain ? 'NXDOMAIN - no such name' : 'No records (name exists, empty answer)'))
+        : ui.el('div', { class: 'text-dim' }, 'Query failed: ' + (side.error || 'unknown')));
+
+    const run = async () => {
+      out.innerHTML = '';
+      out.appendChild(ui.el('div', { class: 'text-dim' }, 'Querying both resolvers…'));
+      let r;
+      try {
+        r = await api.get(`/dns/lookup?name=${encodeURIComponent(nameIn.value.trim())}&type=${typeSel.value}`);
+      } catch (e) {
+        out.innerHTML = '';
+        out.appendChild(ui.el('div', { class: 'banner' }, e.message));
+        return;
+      }
+      out.innerHTML = '';
+      const [color, text] = VERDICTS[r.verdict] || ['gray', r.verdict];
+      out.appendChild(ui.el('div', { class: 'banner' }, ui.badge(r.verdict, color), ' ', text));
+      out.appendChild(ui.el('div', { style: 'display:flex;gap:16px;flex-wrap:wrap;margin-top:12px' },
+        col('Public DNS (1.1.1.1)', r.public),
+        col('This server (127.0.0.1)', r.local)));
+    };
+
+    const go = ui.el('button', { class: 'btn btn-primary' }, 'Lookup');
+    go.onclick = () => { if (nameIn.value.trim()) run(); };
+    nameIn.onkeydown = (e) => { if (e.key === 'Enter' && nameIn.value.trim()) run(); };
+
+    root.appendChild(ui.el('div', { class: 'card' },
+      ui.el('h3', {}, 'Live DNS lookup'),
+      ui.el('div', { class: 'text-dim', style: 'margin-bottom:12px' },
+        'What the public internet answers, next to what this server has loaded - for any record type, including PTR.'),
+      ui.el('div', { class: 'toolbar', style: 'gap:8px' }, nameIn, typeSel, go),
+      out));
   }
 
   function newZoneModal(root, me, data, preset) {
@@ -172,14 +277,163 @@ window.DnsView = (() => {
       ui.el('button', {
         class: 'btn btn-primary',
         onclick: () => recordModal(root, me, zone, data, null)
-      }, '+ Add record')
+      }, '+ Add record'),
+      ui.el('button', { class: 'btn', onclick: () => templatesModal(root, me, zone) }, '✨ Templates'),
+      ui.el('button', { class: 'btn', onclick: () => importModal(root, me, zone) }, '📥 Import…'),
+      ui.el('button', { class: 'btn', onclick: () => exportModal(root, me, zone) }, '📤 Export…')
     ));
+  }
+
+  /* One-click record sets: the website and mail records a zone actually
+   * needs, served by the API so the mail set stays the mail module's own
+   * (including the DKIM key when this server signs for the domain). */
+  async function templatesModal(root, me, zone) {
+    let t;
+    try {
+      t = await api.get(`/dns/templates?domain=${encodeURIComponent(zone.domain)}`);
+    } catch (e) { ui.toast(e.message, true); return; }
+
+    const body = ui.el('div', {});
+    for (const tpl of t.templates) {
+      const card = ui.el('div', { class: 'card', style: 'margin-bottom:12px' },
+        ui.el('h3', {}, `${tpl.label} · ${tpl.records.length} records`),
+        ui.el('div', { class: 'text-dim', style: 'margin-bottom:8px' }, tpl.hint));
+      for (const r of tpl.records) {
+        card.appendChild(ui.el('div', { style: 'font-size:12px;line-height:1.7' },
+          ui.el('span', { class: 'mono', style: 'word-break:break-all' },
+            `${r.type}  ${r.name}  ${r.type === 'MX' ? `${r.priority || 10} ` : ''}${r.value}`),
+          r.note ? ui.el('span', { class: 'text-dim' }, `   ← ${r.note}`) : null));
+      }
+      const add = ui.el('button', { class: 'btn btn-primary', style: 'margin-top:10px' },
+        `Add ${tpl.label.toLowerCase()} records`);
+      add.onclick = async () => {
+        add.disabled = true;
+        try {
+          const res = await api.post(`/dns/zones/${zone.id}/records/batch`, { records: tpl.records });
+          m.close();
+          const skipped = res.skipped || [];
+          ui.toast(`Added ${res.added.length} record(s)` + (skipped.length ? `, skipped ${skipped.length}: ${skipped[0]}` : ''));
+          view = { mode: 'zone', zone: { ...zone, id: zone.id } };
+          load(root, me);
+        } catch (e) { ui.toast(e.message, true); add.disabled = false; }
+      };
+      card.appendChild(add);
+      body.appendChild(card);
+    }
+    const close = ui.el('button', { class: 'btn' }, 'Close');
+    body.appendChild(ui.el('div', { class: 'modal-actions' }, close));
+    const m = ui.modal({ title: `Templates for ${zone.domain}`, body });
+    close.onclick = m.close;
+  }
+
+  /* Import BIND text - an export, or a provider's zone capture. Line
+   * numbers come back with anything that could not be parsed, so a
+   * half-broken paste still lands its good lines and says what it skipped. */
+  function importModal(root, me, zone) {
+    const body = ui.el('div', {});
+    const area = ui.el('textarea', {
+      style: 'width:100%;min-height:180px;font-family:monospace;font-size:12px',
+      placeholder: [
+        '$TTL 3600',
+        '@    IN  A     1.2.3.4',
+        'www  300 IN  A     1.2.3.4',
+        '@    IN  MX    10 mail.example.com.',
+        '@    IN  TXT   "v=spf1 a mx -all"',
+        '@    IN  CAA   0 issue "letsencrypt.org"'
+      ].join('\n')
+    });
+    const modeSel = ui.el('select', {},
+      ui.el('option', { value: 'append' }, 'Add to the existing records'),
+      ui.el('option', { value: 'replace' }, 'Replace ALL records (the pasted text becomes the zone)'));
+    const report = ui.el('div', { style: 'margin-top:8px' });
+
+    body.appendChild(ui.el('label', {}, 'BIND-format records', area));
+    body.appendChild(ui.el('label', {}, 'How to apply', modeSel));
+    body.appendChild(report);
+
+    const actions = ui.el('div', { class: 'modal-actions' });
+    const cancel = ui.el('button', { class: 'btn' }, 'Cancel');
+    const go = ui.el('button', { class: 'btn btn-primary' }, 'Import');
+    actions.append(cancel, go);
+    body.appendChild(actions);
+    const m = ui.modal({ title: `Import into ${zone.domain}`, body });
+    cancel.onclick = m.close;
+
+    const showIssues = (errors, skipped) => {
+      const lines = [
+        ...(errors || []).map((e) => `line ${e.line}: ${e.error}`),
+        ...(skipped || [])
+      ];
+      if (!lines.length) return;
+      report.innerHTML = '';
+      report.appendChild(ui.el('div', { class: 'banner' },
+        ui.el('div', {}, `${lines.length} line(s) not applied:`),
+        ...lines.slice(0, 8).map((l) => ui.el('div', { class: 'mono', style: 'font-size:11px' }, l)),
+        lines.length > 8 ? ui.el('div', { class: 'text-dim' }, `… and ${lines.length - 8} more`) : null));
+    };
+
+    go.onclick = async () => {
+      go.disabled = true;
+      report.innerHTML = '';
+      try {
+        const res = await api.post(`/dns/zones/${zone.id}/import`, { text: area.value, mode: modeSel.value });
+        m.close();
+        ui.toast(`Imported ${res.added} record(s)` + (res.replaced ? ' — zone replaced' : ''));
+        view = { mode: 'zone', zone: { ...zone, id: zone.id } };
+        load(root, me);
+        const issues = (res.errors || []).length + (res.skipped || []).length;
+        if (issues) setTimeout(() => ui.toast(`${issues} line(s) skipped — see the import dialog for details`, true), 400);
+      } catch (e) {
+        go.disabled = false;
+        /* a failed import keeps the dialog open with the line report -
+         * the zone itself is untouched (rollback happens server-side) */
+        showIssues(e.body && e.body.errors, e.body && e.body.skipped);
+        if (!(e.body && (e.body.errors || e.body.skipped))) ui.toast(e.message, true);
+      }
+    };
+  }
+
+  /* The zone as BIND text: copy it, or download the .zone file. */
+  async function exportModal(root, me, zone) {
+    let ex;
+    try {
+      ex = await api.get(`/dns/zones/${zone.id}/export`);
+    } catch (e) { ui.toast(e.message, true); return; }
+    const area = ui.el('textarea', {
+      readonly: '',
+      style: 'width:100%;min-height:240px;font-family:monospace;font-size:12px'
+    });
+    area.value = ex.text;
+    const body = ui.el('div', {}, area);
+    const copy = ui.el('button', { class: 'btn' }, 'Copy');
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(area.value);
+        ui.toast('Zone text copied');
+      } catch {
+        area.select();
+        document.execCommand('copy');
+        ui.toast('Zone text copied');
+      }
+    };
+    const dl = ui.el('button', { class: 'btn' }, 'Download .zone');
+    dl.onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([area.value], { type: 'text/plain' }));
+      a.download = `${zone.domain}.zone`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+    const close = ui.el('button', { class: 'btn btn-primary' }, 'Close');
+    body.appendChild(ui.el('div', { class: 'modal-actions' }, copy, dl, close));
+    const m = ui.modal({ title: `Export ${zone.domain}`, body });
+    close.onclick = m.close;
   }
 
   function recordModal(root, me, zone, data, existing) {
     const body = ui.el('div', {});
     const typeSel = ui.el('select', { id: 'rec-type' });
-    for (const t of ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'TXT', 'CAA']) {
+    for (const t of (data.types && data.types.length ? data.types : ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'TXT', 'CAA'])) {
       typeSel.appendChild(ui.el('option', { value: t }, t));
     }
     const nameIn = ui.el('input', { type: 'text', id: 'rec-name', placeholder: '@ or www' });
@@ -187,6 +441,24 @@ window.DnsView = (() => {
     const ttlIn = ui.el('input', { type: 'number', id: 'rec-ttl', value: '3600', min: '60', max: '86400' });
     const prioWrap = ui.el('label', { id: 'rec-prio-wrap' }, 'Priority (MX)',
       ui.el('input', { type: 'number', id: 'rec-prio', value: '10', min: '0', max: '65535' }));
+    const hint = ui.el('p', { class: 'text-dim', style: 'font-size:12px;margin:4px 0 0' });
+
+    /* What a well-formed value looks like, per type - the shape the
+     * server validates and named-checkzone then confirms. */
+    const VALUE_HINTS = {
+      A: ['1.2.3.4', 'IPv4 address'],
+      AAAA: ['2606:4700::1', 'IPv6 address'],
+      CNAME: ['target.example.com', 'Another name - this name may hold no other records'],
+      MX: ['mail.example.com', 'Mail host; the priority field sits below'],
+      NS: ['ns1.example.com', 'Delegate this name to another nameserver'],
+      TXT: ['v=spf1 a mx -all', 'Free text - quoting is handled on export'],
+      CAA: ['0 issue "letsencrypt.org"', 'Which certificate authorities may issue here'],
+      SRV: ['10 60 5060 sip.example.com.', 'priority weight port target'],
+      DS: ['12345 8 2 4e979531…', 'DNSSEC: keytag algorithm digest-type digest'],
+      SSHFP: ['1 1 a1b2c3d4e5f6…', 'SSH host key: algorithm fingerprint-type fingerprint'],
+      HTTPS: ['1 . alpn=h2,h3', 'priority target [key=value …]; "1 ." points at this name'],
+      SVCB: ['1 . alpn=h2', 'priority target [key=value …]']
+    };
 
     if (existing) {
       typeSel.value = existing.type;
@@ -196,12 +468,20 @@ window.DnsView = (() => {
       prioWrap.querySelector('input').value = existing.priority || 10;
     }
     const syncPrio = () => { prioWrap.style.display = typeSel.value === 'MX' ? 'block' : 'none'; };
-    typeSel.onchange = syncPrio;
+    const syncHint = () => {
+      const h = VALUE_HINTS[typeSel.value];
+      valueIn.placeholder = h ? h[0] : data.serverIp;
+      hint.textContent = h ? h[1] : '';
+      nameIn.placeholder = typeSel.value === 'CNAME' ? 'the name that points elsewhere (e.g. blog)'
+        : '@, www, or a wildcard like *.staging';
+    };
+    typeSel.onchange = () => { syncPrio(); syncHint(); };
     syncPrio();
+    syncHint();
 
     body.appendChild(ui.el('label', {}, 'Type', typeSel));
-    body.appendChild(ui.el('label', {}, 'Name (@ = zone root, or a subdomain like www / mail)', nameIn));
-    body.appendChild(ui.el('label', {}, 'Value', valueIn));
+    body.appendChild(ui.el('label', {}, 'Name (@ = zone root, a subdomain like www / mail, or *.staging)', nameIn));
+    body.appendChild(ui.el('label', {}, 'Value', valueIn, hint));
     body.appendChild(ui.el('label', {}, 'TTL (seconds)', ttlIn));
     body.appendChild(prioWrap);
 
