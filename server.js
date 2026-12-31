@@ -272,9 +272,12 @@ app.use((req, res, next) => {
   /* The webmail embeds this panel (its unified menu) and is itself
    * embedded by it (the Webmail admin view): whichever name either side
    * is opened by has to be spelled out - Chrome does not extend a
-   * port-less source to a non-default port, and hosts differ. */
+   * port-less source to a non-default port, and hosts differ. The
+   * webmail answers over HTTPS on its name (that is what an HTTPS panel
+   * page may embed without a mixed-content refusal) and over HTTP on
+   * its direct port. */
   const webmailSrc = config.webmailHost
-    ? ` http://${config.webmailHost}:${wlPort}`
+    ? ` http://${config.webmailHost}:${wlPort} https://${config.webmailHost}`
     : '';
   const loopback = ` http://127.0.0.1 http://127.0.0.1:${wlPort} http://localhost http://localhost:${wlPort}`;
   res.setHeader(

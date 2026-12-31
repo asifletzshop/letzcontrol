@@ -93,9 +93,15 @@ const defaults = {
   // Where the webmail answers: its configured hostname when there is one,
   // the given IP otherwise. Shared by every place that builds a webmail
   // link (status, the handoff endpoint, the /webmail alias hint).
+  //
+  // The configured name is served over HTTPS (nginx terminates TLS for it
+  // and proxies to the webmail's port): the control panel's own page is
+  // HTTPS when opened by name, and an HTTPS page may not embed an HTTP
+  // frame - the browser refuses it as mixed content. Empty = links use
+  // this box's IP over the webmail's direct HTTP port, as before.
   webmailUrl(ip) {
     return this.webmailHost
-      ? `http://${this.webmailHost}:${this.ports.letzmail}`
+      ? `https://${this.webmailHost}`
       : `http://${ip}:${this.ports.letzmail}`;
   },
 
