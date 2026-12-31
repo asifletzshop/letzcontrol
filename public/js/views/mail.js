@@ -233,12 +233,20 @@ window.MailView = (() => {
         ui.el('p', { class: 'text-dim', style: 'font-size:12px;margin:6px 0 0;color:var(--warn)' },
           'The provider blocks ports 993 (IMAPS), 465 (SMTPS) and 995 (POP3S) — use STARTTLS on 143/587 instead.'));
 
-      const relay = ui.el('div', { class: 'card', style: 'border-left:4px solid var(--accent)' },
-        ui.el('h3', {}, '📧 Mail Relay'),
+      /* Outbound delivery status - checked against reality, not a fixed
+       * claim: the provider blocks mail ports on this server (25, 465,
+       * 587 all refuse from here), and the old VPS2 relay is gone (its
+       * address now belongs to an unrelated machine). Until a relay is
+       * configured, outbound mail queues - say so, with the count. */
+      const relay = ui.el('div', { class: 'card', style: 'border-left:4px solid var(--amber)' },
+        ui.el('h3', {}, '📧 Outbound mail'),
         ui.el('p', { class: 'text-dim', style: 'font-size:13px;margin:0' },
-          'Outbound email is relayed through VPS2 (93.115.10.215:3000) because port 25 is blocked on this server by the provider.'),
-        ui.el('p', { class: 'text-dim', style: 'font-size:12px;margin:8px 0 0' },
-          'The relay accepts connections only from this server (66.151.35.55), so messages are delivered with normal anti-spam handling.'));
+          'The provider blocks the mail ports on this server (25, 465 and 587) and no delivery relay is configured right now - outbound messages are queued until a delivery path exists.'),
+        queueCount > 0
+          ? ui.el('p', { style: 'font-size:12px;margin:8px 0 0;color:var(--amber)' },
+              `${queueCount} message(s) waiting in the queue - they deliver automatically as soon as a relay is restored.`)
+          : ui.el('p', { class: 'text-dim', style: 'font-size:12px;margin:8px 0 0' },
+              'Nothing is waiting in the queue right now.'));
 
       box.appendChild(ui.el('div', { class: 'ops-grid', style: 'margin-bottom:16px' }, health, client));
       box.appendChild(relay);
