@@ -35,7 +35,7 @@ test('activity lines: garbage dropped, newest first, capped', () => {
   assert.deepEqual(wp.parseActivityLines(null), [], 'null');
 });
 
-test('comment mapping accepts both wp-cli field namings', () => {
+test('comment mapping accepts every wp-cli field naming', () => {
   const modern = wp.mapComment({
     ID: 42, author_name: 'Jane', date: '2027-01-01 10:00:00',
     approved: '1', post: 'Hello world', content: '<p>Nice post!</p>'
@@ -45,6 +45,17 @@ test('comment mapping accepts both wp-cli field namings', () => {
   assert.equal(modern.approved, '1');
   assert.equal(modern.post, 'Hello world');
   assert.equal(modern.content, '<p>Nice post!</p>');
+
+  /* what THIS box's wp comment list actually returns - comment_* names,
+   * and no content unless asked for explicitly */
+  const real = wp.mapComment({
+    comment_ID: '2', comment_post_ID: '1', comment_date: '2027-01-01 05:05:18',
+    comment_approved: '1', comment_author: 'Panel Test', comment_author_email: ''
+  });
+  assert.equal(real.id, 2, 'comment_ID is the field this WP returns');
+  assert.equal(real.author, 'Panel Test');
+  assert.equal(real.approved, '1');
+  assert.equal(real.post, '#1', 'the post id stands in when no title is asked for');
 
   const legacy = wp.mapComment({
     id: 7, comment_author: 'Sam', comment_date: '2026-12-31',
