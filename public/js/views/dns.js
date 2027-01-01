@@ -40,6 +40,9 @@ window.DnsView = (() => {
     root.appendChild(ui.el('div', { class: 'toolbar' },
       ui.el('button', { class: 'btn btn-primary', onclick: () => newZoneModal(root, me, data) }, '+ New DNS Zone'),
       ui.el('button', { class: 'btn', onclick: () => { view = { mode: 'lookup' }; load(root, me); } }, '🔍 Lookup'),
+      ...(me && me.role === 'admin'
+        ? [ui.el('button', { class: 'btn', onclick: () => transferModal(root, me) }, '🔗 Transfers…')]
+        : []),
       ui.el('span', { class: 'spacer' }),
       ui.el('button', { class: 'btn', onclick: () => load(root, me) }, '↻ Refresh')
     ));
@@ -295,8 +298,192 @@ window.DnsView = (() => {
       }, '+ Add record'),
       ui.el('button', { class: 'btn', onclick: () => templatesModal(root, me, zone) }, '✨ Templates'),
       ui.el('button', { class: 'btn', onclick: () => importModal(root, me, zone) }, '📥 Import…'),
-      ui.el('button', { class: 'btn', onclick: () => exportModal(root, me, zone) }, '📤 Export…')
+      ui.el('button', { class: 'btn', onclick: () => exportModal(root, me, zone) }, '📤 Export…'),
+      ...(me && me.role === 'admin'
+        ? [ui.el('button', { class: 'btn', onclick: () => dnssecModal(root, me, zone) }, '🔏 DNSSEC')]
+        : [])
     ));
+  }
+
+  /* ------------------------------------------------ secondary DNS --- */
+  /* Two halves of one feature, each configured from its own panel: this
+   * server can PULL zones from a primary (it becomes the secondary), and
+   * it can GRANT transfers to one peer (it stays the primary). Nothing
+   * here assumes the other box is reachable - the list shows what has
+   * actually been fetched, read off the zone file on disk. */
+  async function transferModal(root, me) {
+    const body = ui.el('div', {}, ui.el('p', { class: 'text-dim', style: 'font-size:13px' }, 'Loading…'));
+    const m = ui.modal({ title: 'Secondary DNS', body });
+    let d;
+    try {
+      d = await api.get('/dns/transfer');
+    } catch (e) {
+      body.textContent = '';
+      body.appendChild(ui.el('p', {}, e.message));
+      return;
+    }
+    body.textContent = '';
+
+    /* ---- grant: this box is the primary ---- */
+    const peerIn = ui.el('input', {
+      type: 'text', placeholder: 'IP of the other server, e.g. 66.151.35.55', style: 'width:100%'
+    });
+    peerIn.value = d.peer || '';
+    const savePeer = ui.el('button', { class: 'btn btn-primary' }, 'Save peer');
+    savePeer.onclick = async () => {
+      savePeer.disabled = true;
+      try {
+        const r = await api.post('/dns/transfer', { peer: peerIn.value.trim() });
+        if (r.error) throw new Error(r.error);
+        ui.toast(r.peer ? `Every zone now transfers to ${r.peer}` : 'Zone transfers turned off');
+        d.peer = r.peer;
+      } catch (e) { ui.toast(e.message, true); }
+      savePeer.disabled = false;
+    };
+    body.appendChild(ui.el('div', { class: 'card', style: 'margin-bottom:10px' },
+      ui.el('h3', {}, '📤 Serve zones to a secondary'),
+      ui.el('p', { class: 'text-dim', style: 'font-size:12.5px;margin-top:0' },
+        'With a peer set, this server notifies it after every change and lets it pull any zone over AXFR. ' +
+        'Leave empty for no transfers - the default.'),
+      ui.el('label', {}, 'Peer IP', peerIn),
+      savePeer));
+
+    /* ---- fetch: this box is the secondary ---- */
+    const domIn = ui.el('input', { type: 'text', placeholder: 'zone to fetch, e.g. example.com', style: 'flex:1;min-width:160px' });
+    const primIn = ui.el('input', { type: 'text', placeholder: 'primary IP', style: 'flex:1;min-width:140px' });
+    primIn.value = d.peer || '';
+    const addBtn = ui.el('button', { class: 'btn btn-primary' }, 'Add secondary');
+    addBtn.onclick = async () => {
+      addBtn.disabled = true;
+      try {
+        const r = await api.post('/dns/secondary', { domain: domIn.value.trim(), primary: primIn.value.trim() });
+        if (r.error) throw new Error(r.error);
+        ui.toast(`${r.domain} added - fetching from ${r.primary}`);
+        m.close();
+        load(root, me);
+        transferModal(root, me);
+      } catch (e) { ui.toast(e.message, true); addBtn.disabled = false; }
+    };
+    const rows = d.secondaries.map((s) => ui.el('tr', {},
+      ui.el('td', { class: 'mono' }, s.domain),
+      ui.el('td', { class: 'mono' }, s.primary),
+      ui.el('td', {}, s.fetched
+        ? ui.badge(s.serial ? `serial ${s.serial}` : 'fetched', 'green')
+        : ui.badge('waiting for first transfer', 'yellow')),
+      ui.el('td', {},
+        ui.el('button', {
+          class: 'btn btn-sm btn-danger',
+          onclick: async () => {
+            if (!(await ui.confirmBox(`Stop fetching ${s.domain}?`, { okText: 'Remove' }))) return;
+            try {
+              const r = await api.del(`/dns/secondary/${s.id}`);
+              if (r.error) throw new Error(r.error);
+              ui.toast(`${s.domain} removed`);
+              m.close();
+              load(root, me);
+              transferModal(root, me);
+            } catch (e) { ui.toast(e.message, true); }
+          }
+        }, '🗑'))));
+
+    const list = rows.length
+      ? ui.el('div', { class: 'table-wrap' },
+        ui.el('table', {},
+          ui.el('thead', {}, ui.el('tr', {}, ...['Zone', 'Primary', 'Status', ''].map((h) => ui.el('th', {}, h)))),
+          ui.el('tbody', {}, ...rows)))
+      : ui.el('p', { class: 'text-dim', style: 'font-size:12.5px' }, 'No secondary zones on this server yet.');
+
+    body.appendChild(ui.el('div', { class: 'card' },
+      ui.el('h3', {}, '📥 Fetch zones from a primary'),
+      ui.el('p', { class: 'text-dim', style: 'font-size:12.5px;margin-top:0' },
+        'This server keeps a read-only copy, transferred over AXFR and refreshed whenever the primary notifies it. ' +
+        'A zone that already exists here as a master cannot be added - remove the master copy first.'),
+      ui.el('div', { class: 'toolbar', style: 'gap:8px;margin-bottom:8px' }, domIn, primIn, addBtn),
+      list));
+  }
+
+  /* ----------------------------------------------------- DNSSEC ----- */
+  /* Offline signing: keys are generated once, the zone is signed into a
+   * twin file, and every record edit re-signs it automatically. The DS
+   * records shown here are what the registrar (or parent zone) needs to
+   * start validating - nothing outside this server is touched. */
+  async function dnssecModal(root, me, zone) {
+    const body = ui.el('div', {}, ui.el('p', { class: 'text-dim', style: 'font-size:13px' }, 'Checking…'));
+    const m = ui.modal({ title: `DNSSEC: ${zone.domain}`, body });
+    let st = null;
+    try {
+      const all = await api.get('/dns/dnssec');
+      st = all.zones.find((z) => z.id === zone.id) || null;
+    } catch (e) {
+      body.textContent = '';
+      body.appendChild(ui.el('p', {}, e.message));
+      return;
+    }
+    if (!st) {
+      body.textContent = '';
+      body.appendChild(ui.el('p', {}, 'Zone not found.'));
+      return;
+    }
+
+    const render = () => {
+      body.textContent = '';
+      if (!st.signed) {
+        body.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:13px;margin-top:0' },
+          'This zone is served unsigned. Signing adds RRSIG records over every record set and a DNSKEY pair, ' +
+          'so resolvers can tell a forged answer from a real one. Records keep working exactly as before - ' +
+          'the panel re-signs automatically after every edit.'));
+        const signBtn = ui.el('button', { class: 'btn btn-primary' }, '🔏 Sign this zone');
+        signBtn.onclick = async () => {
+          signBtn.disabled = true;
+          signBtn.textContent = 'Signing…';
+          try {
+            const r = await api.post(`/dns/dnssec/${zone.id}/sign`);
+            if (r.error) throw new Error(r.error);
+            st.signed = true;
+            st.ds = r.ds || [];
+            ui.toast(`${zone.domain} signed`);
+            render();
+          } catch (e) { ui.toast(e.message, true); signBtn.disabled = false; signBtn.textContent = '🔏 Sign this zone'; }
+        };
+        body.appendChild(signBtn);
+        return;
+      }
+
+      body.appendChild(ui.el('div', { style: 'margin-bottom:10px' },
+        ui.badge('signed', 'green'),
+        ' The served zone file is the signed twin; record edits re-sign it.'));
+      if (st.ds.length) {
+        const rows = st.ds.map((d) => ui.el('tr', {},
+          ui.el('td', {}, String(d.keytag)),
+          ui.el('td', {}, String(d.alg)),
+          ui.el('td', {}, String(d.digestType)),
+          ui.el('td', { class: 'mono', style: 'word-break:break-all;font-size:11.5px' }, d.digest)));
+        body.appendChild(ui.el('div', { class: 'table-wrap' },
+          ui.el('table', {},
+            ui.el('thead', {}, ui.el('tr', {}, ...['Key tag', 'Alg', 'Digest type', 'Digest'].map((h) => ui.el('th', {}, h)))),
+            ui.el('tbody', {}, ...rows))));
+        body.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:12px' },
+          'Add these DS records at the registrar (or parent zone) to turn validation on. ' +
+          'Until then the zone is signed but not yet validated by resolvers.'));
+      } else {
+        body.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:12px' }, 'No DS records read back yet.'));
+      }
+      const unsign = ui.el('button', { class: 'btn btn-danger', style: 'margin-top:10px' }, 'Remove signing');
+      unsign.onclick = async () => {
+        if (!(await ui.confirmBox(`Unsign ${zone.domain}? Records stay, signatures and keys go.`, { okText: 'Unsign' }))) return;
+        unsign.disabled = true;
+        try {
+          const r = await api.post(`/dns/dnssec/${zone.id}/unsign`);
+          if (r.error) throw new Error(r.error);
+          st.signed = false;
+          st.ds = [];
+          ui.toast(`${zone.domain} unsigned`);
+          render();
+        } catch (e) { ui.toast(e.message, true); unsign.disabled = false; }
+      };
+      body.appendChild(unsign);
+    };
+    render();
   }
 
   /* One-click record sets: the website and mail records a zone actually
