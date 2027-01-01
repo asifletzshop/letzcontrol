@@ -107,6 +107,122 @@ window.WordpressView = (() => {
     });
   }
 
+  /* ---------------------------------------------------- activity ----- */
+  /* One list for everything that happened to this site: WP's own events
+   * (logins, in-wp-admin updates - via the mu-plugin) and every panel
+   * operation, both written to the same file above the webroot. */
+  async function activityModal(root, me, id) {
+    const body = ui.el('div', {});
+    const m = ui.modal({ title: 'Activity', body, wide: true });
+    body.appendChild(ui.el('div', { class: 'text-dim' }, 'Loading…'));
+    let d;
+    try {
+      d = await api.get(`/wordpress/${id}/activity`);
+    } catch (e) {
+      body.innerHTML = '';
+      body.appendChild(ui.el('div', { class: 'banner' }, e.message));
+      return;
+    }
+    body.innerHTML = '';
+    if (!d.events.length) {
+      body.appendChild(ui.el('div', { class: 'text-dim' },
+        'Nothing recorded yet - logins, updates and panel operations land here.'));
+    }
+    const color = (ev) => (ev.includes('failed') ? 'red'
+      : ev.startsWith('login') ? 'green'
+      : ev.includes('delete') || ev.includes('trash') ? 'red'
+      : ev.includes('backup') || ev.includes('restore') ? 'yellow'
+      : 'blue');
+    for (const e of d.events) {
+      body.appendChild(ui.el('div', {
+        style: 'display:flex;gap:10px;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--border)'
+      },
+      ui.badge(e.event, color(e.event)),
+      ui.el('span', { class: 'text-dim', style: 'font-size:11.5px;white-space:nowrap' },
+        new Date(e.at).toLocaleString()),
+      ui.el('span', { style: 'flex:1;font-size:12.5px;word-break:break-all' },
+        e.user ? ui.el('strong', {}, `${e.user} `) : null,
+        e.detail || ''),
+      e.via === 'wp' ? ui.badge('wp', 'gray') : null));
+    }
+    const actions = ui.el('div', { class: 'modal-actions' });
+    const close = ui.el('button', { class: 'btn' }, 'Close');
+    actions.appendChild(close);
+    body.appendChild(actions);
+    close.onclick = m.close;
+  }
+
+  /* ---------------------------------------------------- comments ----- */
+  /* Moderation without opening wp-admin: list, approve, hold, spam,
+   * trash, restore, delete - wp-cli's comment commands under the hood. */
+  async function commentsModal(root, me, id, refresh) {
+    const body = ui.el('div', {});
+    const m = ui.modal({ title: 'Comments', body, wide: true });
+
+    const render = async () => {
+      body.innerHTML = '';
+      body.appendChild(ui.el('div', { class: 'text-dim' }, 'Loading comments…'));
+      let d;
+      try {
+        d = await api.get(`/wordpress/${id}/comments`);
+      } catch (e) {
+        body.innerHTML = '';
+        body.appendChild(ui.el('div', { class: 'banner' }, e.message));
+        return;
+      }
+      body.innerHTML = '';
+      body.appendChild(ui.el('div', { class: 'toolbar', style: 'gap:8px;flex-wrap:wrap' },
+        ui.badge(`${d.counts.approved} approved`, 'green'),
+        ui.badge(`${d.counts.pending} pending`, d.counts.pending ? 'yellow' : 'gray'),
+        ui.badge(`${d.counts.spam} spam`, d.counts.spam ? 'red' : 'gray'),
+        ui.badge(`${d.counts.trash} trash`, 'gray')));
+      if (!d.comments.length) {
+        body.appendChild(ui.el('div', { class: 'text-dim', style: 'margin-top:8px' }, 'No comments yet.'));
+        return;
+      }
+      const PAST = {
+        approve: 'approved', unapprove: 'moved to pending', spam: 'marked as spam',
+        unspam: 'restored from spam', trash: 'trashed', untrash: 'restored', delete: 'deleted'
+      };
+      const doAct = async (c, action) => {
+        try {
+          const r = await api.post(`/wordpress/${id}/comments/${c.id}`, { action });
+          if (!r.ok) { ui.toast(r.output || 'Failed', true); return; }
+          ui.toast(`Comment ${PAST[action] || action}`);
+          await render();
+          if (refresh) refresh();
+        } catch (e) { ui.toast(e.message, true); }
+      };
+      for (const c of d.comments) {
+        const status = c.approved === '1' ? 'approved'
+          : c.approved === 'spam' ? 'spam'
+          : c.approved === 'trash' ? 'trash' : 'pending';
+        const row = ui.el('div', { class: 'card', style: 'margin-top:8px' },
+          ui.el('div', { style: 'display:flex;gap:8px;align-items:baseline;flex-wrap:wrap' },
+            ui.badge(status, status === 'approved' ? 'green' : status === 'pending' ? 'yellow' : 'red'),
+            ui.el('strong', {}, c.author),
+            ui.el('span', { class: 'text-dim', style: 'font-size:11.5px' }, c.date),
+            c.post ? ui.el('span', { class: 'text-dim', style: 'font-size:11.5px' }, `· ${c.post}`) : null),
+          ui.el('div', { style: 'font-size:12.5px;margin-top:4px' },
+            String(c.content).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240) || '(no text)'));
+        const bar = ui.el('div', { class: 'toolbar', style: 'gap:6px;margin-top:8px' });
+        const btn = (label, action, danger) => {
+          const b = ui.el('button', { class: `btn btn-sm${danger ? ' btn-danger' : ''}` }, label);
+          b.onclick = () => doAct(c, action);
+          return b;
+        };
+        if (status === 'approved') bar.append(btn('⏸ Hold', 'unapprove'), btn('🚫 Spam', 'spam'), btn('🗑 Trash', 'trash', true));
+        else if (status === 'spam') bar.append(btn('✅ Not spam', 'unspam'), btn('🗑 Delete', 'delete', true));
+        else if (status === 'trash') bar.append(btn('♻ Restore', 'untrash'), btn('🗑 Delete', 'delete', true));
+        else bar.append(btn('✅ Approve', 'approve'), btn('🚫 Spam', 'spam'), btn('🗑 Trash', 'trash', true));
+        row.appendChild(bar);
+        body.appendChild(row);
+      }
+    };
+
+    await render();
+  }
+
   /* ---------------------------------------------------- cron -------- */
   /* Real WP-cron: system schedule on/off, what is due next, and the
    * proof run the server performs when enabling. */
@@ -281,6 +397,8 @@ window.WordpressView = (() => {
       domainEl,
       ui.el('span', { class: 'spacer' }),
       ui.el('button', { class: 'btn', onclick: () => cronModal(root, me, id, refresh) }, '⏰ Cron'),
+      ui.el('button', { class: 'btn', onclick: () => activityModal(root, me, id) }, '📋 Activity'),
+      ui.el('button', { class: 'btn', onclick: () => commentsModal(root, me, id, refresh) }, '💬 Comments'),
       ui.el('button', { class: 'btn', onclick: () => backupModal(root, me, id, refresh) }, '📦 Backup'),
       ui.el('button', { class: 'btn', onclick: () => cacheModal(root, me, id, refresh) }, '🧹 Purge cache'),
       ui.el('button', { class: 'btn', onclick: refresh }, '↻ Refresh')
