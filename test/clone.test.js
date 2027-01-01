@@ -17,6 +17,32 @@ const assert = require('node:assert');
 
 const sites = require('../lib/sites');
 
+test('config patching applies every pair once, even when a value contains another source', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-test-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'public'));
+    fs.writeFileSync(path.join(dir, 'public', 'wp-config.php'),
+      "<?php\ndefine('DB_NAME', 'clone_src_db');\ndefine('WP_HOME', 'https://clone-src.example.com');\n");
+    const touched = await sites.patchSiteConfigFiles(dir, [
+      /* the classic hazard: the cloned schema name CONTAINS the source
+       * name as a prefix - sequential replacement appended it twice */
+      { from: 'clone_src_db', to: 'clone_src_db_clone_dst_example_com' },
+      { from: 'clone-src.example.com', to: 'clone-dst.example.com' }
+    ]);
+    assert.deepEqual(touched, ['public/wp-config.php']);
+    const out = fs.readFileSync(path.join(dir, 'public', 'wp-config.php'), 'utf8');
+    assert.ok(out.includes("define('DB_NAME', 'clone_src_db_clone_dst_example_com');"),
+      `the suffix appears exactly once: ${out.trim()}`);
+    assert.ok(!out.includes('_clone_dst_example_com_clone_dst'), 'never twice');
+    assert.ok(out.includes("define('WP_HOME', 'https://clone-dst.example.com');"), 'the domain is swapped too');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('cloned database names derive from the target domain and stay unique', () => {
   const taken = new Set();
   const a = sites.cloneDbName('shop_db', 'staging.example.com', taken);
