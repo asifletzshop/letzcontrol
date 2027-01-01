@@ -396,6 +396,7 @@ window.WordpressView = (() => {
       }, '⬅ All sites'),
       domainEl,
       ui.el('span', { class: 'spacer' }),
+      ui.el('button', { class: 'btn', onclick: () => adminLogin(id) }, '🔓 Admin login'),
       ui.el('button', { class: 'btn', onclick: () => cronModal(root, me, id, refresh) }, '⏰ Cron'),
       ui.el('button', { class: 'btn', onclick: () => activityModal(root, me, id) }, '📋 Activity'),
       ui.el('button', { class: 'btn', onclick: () => commentsModal(root, me, id, refresh) }, '💬 Comments'),
@@ -439,6 +440,11 @@ window.WordpressView = (() => {
       fill.appendChild(card);
       return;
     }
+
+    /* Hardening state rides along after status: the status cache is warm
+     * by now, so /harden is a file read (plus one SQL) - no second
+     * wp-cli boot. */
+    const hs = await api.get(`/wordpress/${id}/harden`).catch(() => null);
 
     if (st.maintenance && st.maintenance.present) {
       /* WordPress is answering 503 to everybody because an update died
@@ -547,16 +553,65 @@ window.WordpressView = (() => {
     settings.appendChild(ui.el('label', {}, 'Administrator', pwBtn));
     fill.appendChild(settings);
 
+    /* ---- hardening ---- */
+    if (hs && hs.ok) {
+      const hardCard = ui.el('div', { class: 'card' }, ui.el('h3', {}, 'Hardening'));
+      const saveHard = (payload, what) => api.post(`/wordpress/${id}/harden`, payload)
+        .then((r) => { if (r.error) throw new Error(r.error); ui.toast(`${what} saved`); load(root, me); })
+        .catch((e) => { ui.toast(`${what}: ${e.message}`, true); load(root, me); });
+      /* Each select reads and writes the protective state: "On" means
+       * the protection is on (constant set / guard switch flipped). */
+      const tog = (key, label, hint) => {
+        const sel = ui.el('select', { style: 'width:auto' },
+          ui.el('option', { value: '1' }, 'On'),
+          ui.el('option', { value: '0' }, 'Off'));
+        sel.value = hs[key] ? '1' : '0';
+        sel.onchange = () => saveHard({ [key]: sel.value === '1' }, label);
+        const row = ui.el('label', {}, label, sel);
+        if (hint) row.title = hint;
+        return row;
+      };
+      hardCard.appendChild(tog('fileEdit', 'Block the file editor',
+        'Sets DISALLOW_FILE_EDIT: nobody can edit theme or plugin PHP from wp-admin.'));
+      hardCard.appendChild(tog('fileMods', 'Block file modifications',
+        'Sets DISALLOW_FILE_MODS: also blocks plugin installs and updates from wp-admin.'));
+      hardCard.appendChild(tog('sslAdmin', 'Force HTTPS in wp-admin',
+        'Sets FORCE_SSL_ADMIN.'));
+      hardCard.appendChild(tog('blockXmlrpc', 'Block XML-RPC',
+        'The guard mu-plugin answers 403 to /xmlrpc.php.'));
+      hardCard.appendChild(tog('loginAlerts', 'Login alerts',
+        'Emails the site admin on every login, and on failed logins (at most one per username per 10 minutes).'));
+
+      const rev = Array.isArray(hs.review) ? hs.review : [];
+      hardCard.appendChild(ui.el('div', {
+        style: 'margin-top:10px;font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-dim)'
+      }, 'Security review'));
+      if (!rev.length) {
+        hardCard.appendChild(ui.el('div', { style: 'margin-top:6px;font-size:13px' },
+          ui.badge('clean', 'green'), ' No findings.'));
+      }
+      for (const f of rev) {
+        hardCard.appendChild(ui.el('div', {
+          style: 'display:flex;gap:8px;align-items:baseline;font-size:13px;margin-top:5px'
+        },
+        ui.badge(f.level, f.level === 'gray' ? 'gray' : f.level),
+        ui.el('span', {}, f.label)));
+      }
+      hardCard.appendChild(ui.el('p', { class: 'text-dim', style: 'margin:8px 0 0;font-size:12px' },
+        'The plugin check is a curated list of historically exploited plugins, not a live vulnerability scanner.'));
+      fill.appendChild(hardCard);
+    }
+
     /* ---- plugins table ---- */
     fill.appendChild(ui.el('h3', { style: 'margin:18px 0 8px' }, `Plugins (${st.plugins.length})`));
-    fill.appendChild(listTable(root, me, id, st.plugins, 'plugin', ['activate', 'deactivate', 'update', 'delete']));
+    fill.appendChild(listTable(root, me, id, st.plugins, 'plugin', ['activate', 'deactivate', 'update', 'delete'], st.exploited));
 
     /* ---- themes table ---- */
     fill.appendChild(ui.el('h3', { style: 'margin:18px 0 8px' }, `Themes (${st.themes.length})`));
-    fill.appendChild(listTable(root, me, id, st.themes, 'theme', ['activate', 'update', 'delete']));
+    fill.appendChild(listTable(root, me, id, st.themes, 'theme', ['activate', 'update', 'delete'], null));
   }
 
-  function listTable(root, me, id, items, kind, actions) {
+  function listTable(root, me, id, items, kind, actions, exploited) {
     const act = (slug, action, label, danger) => ui.el('button', {
       class: `btn btn-sm${danger ? ' btn-danger' : ''}`,
       onclick: async () => {
@@ -572,6 +627,7 @@ window.WordpressView = (() => {
 
     const rows = items.map((it) => {
       const active = String(it.status).toLowerCase() === 'active';
+      const exp = Array.isArray(exploited) ? exploited.find((e) => e.slug === it.slug) : null;
       const btns = [];
       if (actions.includes('update') && it.hasUpdate) btns.push(act(it.slug, 'update', '⬆ Update'));
       if (actions.includes('activate') && !active) btns.push(act(it.slug, 'activate', '▶ Activate'));
@@ -592,6 +648,7 @@ window.WordpressView = (() => {
 
       return ui.el('tr', {},
         ui.el('td', {}, ui.el('strong', {}, it.name),
+          exp ? ui.el('span', { class: 'badge red', style: 'margin-left:6px', title: exp.title }, '⚠ exploited') : null,
           ui.el('div', { class: 'text-dim mono', style: 'font-size:12px' }, it.slug)),
         ui.el('td', {}, it.version || '—',
           it.hasUpdate ? ui.el('span', {}, ' ', ui.badge('update', 'yellow')) : null),
@@ -726,6 +783,19 @@ window.WordpressView = (() => {
         go.disabled = false;
       }
     };
+  }
+
+  /* One-click wp-admin login: the server mints a single-use token (5
+   * minutes, sha256 on disk, unlinked on first use) and this opens
+   * wp-admin with it - no password typed, none stored. */
+  async function adminLogin(id) {
+    try {
+      const r = await api.post(`/wordpress/${id}/sso`);
+      if (!r.ok || !r.url) return ui.toast(r.error || 'Could not mint a login link', true);
+      const w = window.open(r.url, '_blank');
+      if (w) ui.toast('wp-admin opened - this link works once');
+      else ui.toast('Pop-up blocked - allow pop-ups to use admin login', true);
+    } catch (e) { ui.toast(e.message, true); }
   }
 
   function adminPwModal(root, me, id, st) {
