@@ -103,6 +103,19 @@ test('prefix redirects (trailing slash) carry sub-paths, so they need a / target
   })).error);
 });
 
+test('an added-but-unfilled redirect row is ignored, not an error', () => {
+  const v = sites.validateAccess(base({ redirects: [{ from: '', to: '', code: 301 }] }));
+  assert.ok(!v.error, v.error);
+  assert.equal(v.settings.redirects.length, 0, 'an open form row passes through empty');
+
+  assert.ok(sites.validateAccess(base({
+    redirects: [{ from: '', to: 'https://x/', code: 301 }]
+  })).error, 'a target with no source is a mistake');
+  assert.ok(sites.validateAccess(base({
+    redirects: [{ from: '/x', to: '', code: 301 }]
+  })).error, 'a source with no target is a mistake');
+});
+
 test('duplicate sources are refused (the second would never fire)', () => {
   const v = sites.validateAccess(base({
     redirects: [
