@@ -113,6 +113,7 @@ window.SitesView = (() => {
       ui.el('button', { class: 'btn btn-sm', onclick: () => folderModal(root, me, s), title: 'Folder' }, '🗂'),
       ui.el('button', { class: 'btn btn-sm', onclick: () => logsModal(root, me, s), title: 'Logs & traffic' }, '📜'),
       ui.el('button', { class: 'btn btn-sm', onclick: () => accessModal(root, me, s), title: 'Access & URLs' }, '🔐'),
+      ui.el('button', { class: 'btn btn-sm', onclick: () => stagingModal(root, me, s), title: 'Staging & migration' }, '🧪'),
       ui.el('button', { class: 'btn btn-sm', onclick: () => dnsModal(root, me, s), title: 'DNS' }, '🧭'),
       ui.el('button', { class: 'btn btn-sm', onclick: () => wpModal(root, me, s), title: 'WordPress' }, '🛰'),
       ui.el('button', { class: 'btn btn-sm', onclick: async () => {
@@ -207,6 +208,162 @@ window.SitesView = (() => {
       ui.toast(e.message, true);
       return { ok: false, error: e.message };
     }
+  }
+
+  /* Staging & migration: clone this site (files + databases + URL swap)
+   * to a new domain, or run a search-replace across its content. The
+   * clone is deliberately two calls - create the target through the
+   * normal POST / (limits, backends, vhost: the tested path), then fill
+   * it - and a failed fill deletes the empty target again, so a broken
+   * clone never leaves a half-site in the list. */
+  function stagingModal(root, me, s) {
+    let tab = 'clone';
+    let dbList = null;
+    const body = ui.el('div', {});
+    const tabs = ui.el('div', { class: 'tabs', style: 'margin-bottom:12px' });
+    const panel = ui.el('div', {});
+    body.append(tabs, panel);
+    const m = ui.modal({ title: `Staging · ${s.domain}`, body, wide: true });
+
+    const slug = s.domain.toLowerCase().replace(/[^a-z0-9]+/gi, '_');
+    const ownsDb = (d) => d.siteId === s.id || String(d.name || '').includes(slug);
+    const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
+
+    async function render() {
+      tabs.textContent = '';
+      for (const [id, label] of [['clone', '🧪 Clone to staging'], ['replace', '🔍 Search & replace']]) {
+        const b = ui.el('button', { class: 'tab-btn' + (tab === id ? ' on' : ''), type: 'button', role: 'tab' }, label);
+        b.onclick = () => { tab = id; render(); };
+        tabs.appendChild(b);
+      }
+      panel.innerHTML = '';
+      panel.appendChild(ui.el('div', { class: 'text-dim' }, 'Loading…'));
+      try {
+        if (tab === 'clone') await renderClone();
+        else await renderReplace();
+      } catch (e) {
+        panel.innerHTML = '';
+        panel.appendChild(ui.el('div', { class: 'banner' }, e.message));
+      }
+    }
+
+    async function renderClone() {
+      if (dbList === null) {
+        try {
+          const r = await api.get('/databases');
+          dbList = (r.databases || []).filter(ownsDb);
+        } catch { dbList = []; }
+      }
+      panel.innerHTML = '';
+      const targetIn = ui.el('input', { type: 'text', placeholder: `staging.${s.domain}` });
+      const repIn = ui.el('input', { type: 'checkbox' });
+      repIn.checked = true;
+      const boxes = ui.el('div', { style: 'margin-top:4px' });
+      const checks = [];
+      if (!dbList.length) {
+        boxes.appendChild(ui.el('div', { class: 'text-dim', style: 'font-size:12.5px' },
+          'No databases are linked to this site - the clone copies files only.'));
+      }
+      for (const d of dbList) {
+        const c = ui.el('input', { type: 'checkbox' });
+        c.checked = true;
+        c.dataset.name = d.name;
+        checks.push(c);
+        boxes.appendChild(ui.el('label', { style: 'display:flex;gap:8px;align-items:center;cursor:pointer;margin-top:4px' },
+          c, ui.el('span', { class: 'mono', style: 'font-size:12.5px' }, d.name)));
+      }
+      const go = ui.el('button', { class: 'btn btn-primary', style: 'margin-top:14px' }, '🧪 Clone this site');
+      const status = ui.el('div', { style: 'margin-top:10px' });
+
+      panel.append(
+        ui.el('label', {}, 'New domain (the staging site)', targetIn),
+        ui.el('div', { class: 'text-dim', style: 'font-size:12.5px;margin-top:6px' },
+          'Point the new domain at this server first (an A record to the server IP), or create its DNS zone here and set the nameservers.'),
+        ui.el('div', { style: 'margin-top:12px' },
+          ui.el('h3', { style: 'margin:0 0 4px' }, 'Databases to copy'), boxes),
+        ui.el('label', { style: 'display:flex;gap:8px;align-items:center;margin-top:12px;cursor:pointer' },
+          repIn, `Replace "${s.domain}" with the new domain inside the copied content`),
+        go, status);
+
+      go.onclick = async () => {
+        const target = targetIn.value.trim().toLowerCase();
+        if (!DOMAIN_RE.test(target)) { ui.toast('Enter a valid domain name', true); return; }
+        if (target === s.domain) { ui.toast('That is this site - pick a different domain', true); return; }
+        go.disabled = true;
+        status.innerHTML = '';
+        status.appendChild(ui.el('div', { class: 'text-dim' }, `Creating ${target}…`));
+        try {
+          const created = await api.post('/sites', { domain: target, backend: s.backend, phpVersion: s.phpVersion, www: s.www });
+          const newId = (created.site || {}).id;
+          if (!newId) throw new Error('The new site was created but its id is missing');
+          try {
+            const picked = checks.filter((c) => c.checked).map((c) => c.dataset.name);
+            const r = await api.post(`/sites/${newId}/clone-from`, {
+              from: s.id, databases: picked, replace: repIn.checked
+            });
+            m.close();
+            const skipped = (r.skipped || []).length;
+            ui.toast(`Cloned to ${target}` + (skipped ? ` · ${skipped} item(s) skipped` : ''));
+            load(root, me);
+          } catch (e) {
+            /* the target is a half-filled shell - remove it so the list stays honest */
+            await api.del(`/sites/${newId}`).catch(() => {});
+            status.innerHTML = '';
+            status.appendChild(ui.el('div', { class: 'banner' }, e.message));
+            ui.toast(e.message, true);
+          }
+        } catch (e) {
+          status.innerHTML = '';
+          status.appendChild(ui.el('div', { class: 'banner' }, e.message));
+          ui.toast(e.message, true);
+        } finally {
+          go.disabled = false;
+        }
+      };
+    }
+
+    async function renderReplace() {
+      panel.innerHTML = '';
+      const fromIn = ui.el('input', { type: 'text', value: s.domain });
+      const toIn = ui.el('input', { type: 'text', placeholder: 'the new domain or URL' });
+      const go = ui.el('button', { class: 'btn btn-primary', style: 'margin-top:12px' }, '🔍 Replace');
+      const out = ui.el('div', { style: 'margin-top:10px' });
+      panel.append(
+        ui.el('p', { class: 'text-dim', style: 'font-size:13px;margin:0' },
+          'Swaps a value through every text column of this site’s databases and its config files (wp-config, .env). '
+          + 'Back the site up first if the content matters.'),
+        ui.el('label', { style: 'margin-top:10px' }, 'Find', fromIn),
+        ui.el('label', {}, 'Replace with', toIn),
+        go, out);
+      go.onclick = async () => {
+        go.disabled = true;
+        out.innerHTML = '';
+        out.appendChild(ui.el('div', { class: 'text-dim' }, 'Working…'));
+        try {
+          const r = await api.post(`/sites/${s.id}/search-replace`, {
+            from: fromIn.value.trim(), to: toIn.value.trim()
+          });
+          out.innerHTML = '';
+          for (const row of r.results) {
+            out.appendChild(ui.el('div', { style: 'font-size:12.5px;margin-top:3px' },
+              row.error
+                ? `⚠ ${row.database}: ${row.error}`
+                : `✓ ${row.database}: ${row.replaced} row(s) updated`));
+          }
+          if (r.patchedFiles && r.patchedFiles.length) {
+            out.appendChild(ui.el('div', { class: 'text-dim', style: 'font-size:12.5px;margin-top:6px' },
+              `config files updated: ${r.patchedFiles.join(', ')}`));
+          }
+          ui.toast('Search & replace done');
+        } catch (e) {
+          out.innerHTML = '';
+          out.appendChild(ui.el('div', { class: 'banner' }, e.message));
+        }
+        go.disabled = false;
+      };
+    }
+
+    render();
   }
 
   /* Access & URL rules: everything the panel writes into the vhost -
