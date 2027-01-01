@@ -107,6 +107,93 @@ window.WordpressView = (() => {
     });
   }
 
+  /* ---------------------------------------------------- backup ----- */
+  /* One-click WordPress backup: files + databases in one archive, with
+   * restore that takes a snapshot of the current state first - so
+   * restoring the wrong archive is never the last copy of anything. */
+  async function backupModal(root, me, id, refresh) {
+    const body = ui.el('div', {});
+    const m = ui.modal({ title: 'WordPress backup', body, wide: true });
+
+    const render = async () => {
+      body.innerHTML = '';
+      body.appendChild(ui.el('div', { class: 'text-dim' }, 'Loading…'));
+      let data;
+      try {
+        data = await api.get(`/wordpress/${id}/backups`);
+      } catch (e) {
+        body.innerHTML = '';
+        body.appendChild(ui.el('div', { class: 'banner' }, e.message));
+        return;
+      }
+      body.innerHTML = '';
+      body.appendChild(ui.el('p', { class: 'text-dim', style: 'margin-top:0' },
+        'Files and database in one archive. A snapshot of the current state is taken automatically before any restore.'));
+
+      const now = ui.el('button', { class: 'btn btn-primary' }, '📦 Back up now');
+      const status = ui.el('span', { class: 'text-dim', style: 'margin-left:10px;font-size:12.5px' });
+      body.appendChild(ui.el('div', {}, now, status));
+      now.onclick = async () => {
+        now.disabled = true;
+        status.textContent = 'Copying files and dumping databases…';
+        try {
+          const r = await api.post(`/wordpress/${id}/backup`, {});
+          status.textContent = '';
+          ui.toast(`Backed up · ${ui.fmtBytes(r.size)}` + (r.databases.length ? ` · ${r.databases.join(', ')}` : ' · files only'));
+          await render();
+        } catch (e) {
+          status.textContent = '';
+          ui.toast(e.message, true);
+          now.disabled = false;
+        }
+      };
+
+      if (!data.backups.length) {
+        body.appendChild(ui.el('div', { class: 'text-dim', style: 'margin-top:12px' }, 'No backups yet.'));
+        return;
+      }
+      body.appendChild(ui.el('h3', { style: 'margin-top:14px' }, `${data.backups.length} backup(s)`));
+      for (const b of data.backups) {
+        const row = ui.el('div', { class: 'toolbar', style: 'gap:8px;margin-top:6px;align-items:center' },
+          ui.el('span', { class: 'mono', style: 'font-size:11.5px;word-break:break-all;flex:1' }, b.name),
+          ui.el('span', { class: 'text-dim', style: 'font-size:12px;white-space:nowrap' }, ui.fmtBytes(b.size)));
+        const restore = ui.el('button', { class: 'btn btn-sm' }, '♻ Restore');
+        const del = ui.el('button', { class: 'btn btn-sm btn-danger' }, '🗑');
+        restore.onclick = async () => {
+          if (!(await ui.confirmBox(
+            `Restore ${b.name}? The site's files and database are replaced with this archive. `
+            + 'A snapshot of the current state is taken first, so this can be undone.',
+            { okText: 'Restore' }))) return;
+          restore.disabled = true;
+          status.textContent = 'Restoring…';
+          try {
+            const r = await api.post(`/wordpress/${id}/restore`, { name: b.name });
+            const extra = (r.failed || []).length ? ` · ${r.failed.length} database(s) failed` : '';
+            ui.toast(`Restored${extra}`);
+            m.close();
+            refresh();
+          } catch (e) {
+            ui.toast(e.message, true);
+            restore.disabled = false;
+            status.textContent = '';
+          }
+        };
+        del.onclick = async () => {
+          if (!(await ui.confirmBox(`Delete ${b.name}?`, { okText: 'Delete' }))) return;
+          try {
+            await api.del(`/wordpress/${id}/backups/${encodeURIComponent(b.name)}`);
+            await render();
+          } catch (e) { ui.toast(e.message, true); }
+        };
+        row.appendChild(restore);
+        row.appendChild(del);
+        body.appendChild(row);
+      }
+    };
+
+    await render();
+  }
+
   /* ---------------------------------------------------- manager ----- */
   async function manager(root, me, id, opts = {}) {
     root.innerHTML = '';
@@ -125,6 +212,7 @@ window.WordpressView = (() => {
       }, '⬅ All sites'),
       domainEl,
       ui.el('span', { class: 'spacer' }),
+      ui.el('button', { class: 'btn', onclick: () => backupModal(root, me, id, refresh) }, '📦 Backup'),
       ui.el('button', { class: 'btn', onclick: () => cacheModal(root, me, id, refresh) }, '🧹 Purge cache'),
       ui.el('button', { class: 'btn', onclick: refresh }, '↻ Refresh')
     ));
