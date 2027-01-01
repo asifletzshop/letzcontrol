@@ -49,6 +49,16 @@ test('overlapping document roots are detected, near-misses are not', () => {
   assert.ok(!sites.overlappingRoots('/srv/sites/a', '/srv/sites/b'), 'plain siblings');
 });
 
+test('statements are schema-qualified when a schema is given (the connection has no default database)', () => {
+  const scoped = sites.buildReplaceStatements(
+    [{ table: 'wp_options', column: 'option_value' }], 'a', 'b', 'the_clone'
+  );
+  assert.ok(scoped[0].includes('UPDATE `the_clone`.`wp_options` SET'),
+    `connection has no default db, so the schema goes in the statement: ${scoped[0]}`);
+  const bare = sites.buildReplaceStatements([{ table: 't', column: 'c' }], 'a', 'b');
+  assert.ok(bare[0].includes('UPDATE `t` SET'), 'without a schema there is no prefix');
+});
+
 test('search-replace statements escape their values and guard with LIKE', () => {
   const stmts = sites.buildReplaceStatements(
     [{ table: 'wp_options', column: 'option_value' }, { table: 'posts', column: 'post_content' }],
