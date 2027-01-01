@@ -57,6 +57,8 @@ test('the guard plugin verifies, unlinks once and never leaks', () => {
   assert.ok(php.includes("hash('sha256'"), 'the raw token is never stored');
   assert.ok(php.includes("(int) $t['e'] >= time()"), 'expiry is enforced');
   assert.ok(php.includes("add_filter('xmlrpc_enabled'"), 'XML-RPC switch is wired');
+  assert.ok(php.includes("defined('XMLRPC_REQUEST')"), 'the block keys off xmlrpc.php itself');
+  assert.ok(php.includes("add_action('init'"), 'the block runs at init, before dispatch');
   assert.ok(php.includes("add_action('wp_login'"), 'login alerts are wired');
   assert.ok(php.includes("add_action('wp_login_failed'"), 'failed-login alerts are wired');
 });
