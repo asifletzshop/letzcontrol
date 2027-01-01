@@ -112,6 +112,7 @@ window.SitesView = (() => {
       }, title: 'Files' }, '📂'),
       ui.el('button', { class: 'btn btn-sm', onclick: () => folderModal(root, me, s), title: 'Folder' }, '🗂'),
       ui.el('button', { class: 'btn btn-sm', onclick: () => logsModal(root, me, s), title: 'Logs & traffic' }, '📜'),
+      ui.el('button', { class: 'btn btn-sm', onclick: () => accessModal(root, me, s), title: 'Access & URLs' }, '🔐'),
       ui.el('button', { class: 'btn btn-sm', onclick: () => dnsModal(root, me, s), title: 'DNS' }, '🧭'),
       ui.el('button', { class: 'btn btn-sm', onclick: () => wpModal(root, me, s), title: 'WordPress' }, '🛰'),
       ui.el('button', { class: 'btn btn-sm', onclick: async () => {
@@ -206,6 +207,117 @@ window.SitesView = (() => {
       ui.toast(e.message, true);
       return { ok: false, error: e.message };
     }
+  }
+
+  /* Access & URL rules: everything the panel writes into the vhost -
+   * maintenance, password protection, HSTS, IP policy and redirects.
+   * The server validates the shape (these strings become nginx config),
+   * rewrites the vhost and tests it, rolling back on rejection. */
+  function accessModal(root, me, s) {
+    const cur = s.access || {};
+    const body = ui.el('div', {});
+
+    const maintIn = ui.el('input', { type: 'checkbox' });
+    maintIn.checked = !!cur.maintenance;
+    const msgIn = ui.el('textarea', { rows: '2', placeholder: 'Shown to visitors while the site is down (optional)' });
+    msgIn.value = cur.maintenanceMessage || '';
+    msgIn.style.width = '100%';
+
+    const authIn = ui.el('input', { type: 'checkbox' });
+    authIn.checked = !!cur.basicAuth;
+    const userIn = ui.el('input', { type: 'text', placeholder: 'username' });
+    userIn.value = cur.authUser || '';
+    const passIn = ui.el('input', { type: 'password', placeholder: cur.basicAuth ? '(password kept — type to change)' : 'password (min 8 chars)' });
+
+    const hstsIn = ui.el('input', { type: 'checkbox' });
+    hstsIn.checked = !!cur.hsts;
+
+    const ipMode = ui.el('select', {},
+      ui.el('option', { value: 'off' }, 'No IP rule'),
+      ui.el('option', { value: 'deny' }, 'Block these addresses'),
+      ui.el('option', { value: 'allow' }, 'Only these addresses'));
+    ipMode.value = cur.ipMode || 'off';
+    const ipsIn = ui.el('textarea', { rows: '3', placeholder: 'One per line, e.g. 203.0.113.7 or 10.0.0.0/8' });
+    ipsIn.value = (cur.ips || []).join('\n');
+    ipsIn.style.width = '100%';
+
+    const reds = (cur.redirects || []).map((r) => ({ ...r }));
+    const redBox = ui.el('div', {});
+    const renderReds = () => {
+      redBox.textContent = '';
+      reds.forEach((r, i) => {
+        const fromIn = ui.el('input', { type: 'text', placeholder: '/old-page or /old/', value: r.from || '' });
+        const toIn = ui.el('input', { type: 'text', placeholder: 'https://new.example/ or /new', value: r.to || '' });
+        const codeSel = ui.el('select', {});
+        for (const c of [301, 302, 307, 308]) codeSel.appendChild(ui.el('option', { value: String(c) }, String(c)));
+        codeSel.value = String(r.code || 301);
+        fromIn.style.flex = '1';
+        toIn.style.flex = '1';
+        fromIn.oninput = () => { r.from = fromIn.value; };
+        toIn.oninput = () => { r.to = toIn.value; };
+        codeSel.onchange = () => { r.code = Number(codeSel.value); };
+        const del = ui.el('button', { class: 'btn btn-sm btn-danger' }, '✕');
+        del.onclick = () => { reds.splice(i, 1); renderReds(); };
+        redBox.appendChild(ui.el('div', { class: 'toolbar', style: 'gap:6px;margin-top:6px' }, fromIn, toIn, codeSel, del));
+      });
+      if (!reds.length) redBox.appendChild(ui.el('div', { class: 'text-dim', style: 'font-size:12.5px' }, 'No custom redirects.'));
+    };
+    renderReds();
+    const addRed = ui.el('button', { class: 'btn btn-sm', style: 'margin-top:8px' }, '+ Add redirect');
+    addRed.onclick = () => { reds.push({ from: '', to: '', code: 301 }); renderReds(); };
+
+    const section = (title, ...kids) => ui.el('div',
+      { style: 'margin-top:16px;padding-top:12px;border-top:1px solid var(--border)' },
+      ui.el('h3', { style: 'margin:0 0 8px' }, title), ...kids);
+    const check = (input, label) => ui.el('label', { style: 'display:flex;gap:8px;align-items:center;cursor:pointer' }, input, label);
+
+    body.appendChild(section('🚧 Maintenance mode',
+      check(maintIn, 'Show a maintenance page instead of the site'),
+      msgIn));
+    body.appendChild(section('🔐 Password protection',
+      check(authIn, 'Require a username and password'),
+      ui.el('div', { class: 'toolbar', style: 'gap:8px;margin-top:8px' }, userIn, passIn)));
+    body.appendChild(section('🔒 HTTPS',
+      check(hstsIn, 'HSTS — tell browsers to use HTTPS for a year (needs the SSL certificate)')));
+    body.appendChild(section('🌍 IP rules',
+      ipMode, ipsIn));
+    body.appendChild(section('↪ Redirects', redBox, addRed));
+    userIn.style.flex = '1';
+    passIn.style.flex = '1';
+
+    const actions = ui.el('div', { class: 'modal-actions' });
+    const cancel = ui.el('button', { class: 'btn' }, 'Cancel');
+    const save = ui.el('button', { class: 'btn btn-primary' }, 'Save');
+    actions.append(cancel, save);
+    body.appendChild(actions);
+    const m = ui.modal({ title: `Access & URLs · ${s.domain}`, body, wide: true });
+    cancel.onclick = m.close;
+    save.onclick = async () => {
+      save.disabled = true;
+      try {
+        await api.post(`/sites/${s.id}/access`, {
+          maintenance: maintIn.checked,
+          maintenanceMessage: msgIn.value.trim(),
+          basicAuth: authIn.checked,
+          authUser: userIn.value.trim(),
+          authPassword: passIn.value,
+          hsts: hstsIn.checked,
+          ipMode: ipMode.value,
+          ips: ipsIn.value.split('\n').map((x) => x.trim()).filter(Boolean),
+          redirects: reds.map((r) => ({
+            from: (r.from || '').trim(),
+            to: (r.to || '').trim(),
+            code: Number(r.code) || 301
+          }))
+        });
+        m.close();
+        ui.toast('Access rules saved');
+        load(root, me);
+      } catch (e) {
+        ui.toast(e.message, true);
+        save.disabled = false;
+      }
+    };
   }
 
   /* Logs & traffic for one site: the access log parsed (with the status
