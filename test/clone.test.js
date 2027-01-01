@@ -17,6 +17,31 @@ const assert = require('node:assert');
 
 const sites = require('../lib/sites');
 
+test('a whole-value pair never rewrites a value that merely starts with it', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-whole-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'public'));
+    fs.writeFileSync(path.join(dir, 'public', 'wp-config.php'),
+      "<?php\ndefine( 'DB_NAME', 'shop_db' );\ndefine( 'DB_USER', 'shop_db_u' );\ndefine( 'WP_HOME', 'https://old.example.com' );\n");
+    await sites.patchSiteConfigFiles(dir, [
+      /* the WordPress installer generates DB_USER as DB_NAME + suffix -
+       * a bare replace would rename the user to one never granted on the
+       * cloned schema, and WordPress would fail to connect */
+      { from: 'shop_db', to: 'shop_db_clone', whole: true },
+      { from: 'old.example.com', to: 'new.example.com' }
+    ]);
+    const out = fs.readFileSync(path.join(dir, 'public', 'wp-config.php'), 'utf8');
+    assert.ok(out.includes("define( 'DB_NAME', 'shop_db_clone' );"), `DB_NAME swapped: ${out}`);
+    assert.ok(out.includes("define( 'DB_USER', 'shop_db_u' );"), 'DB_USER untouched - that user holds the grant');
+    assert.ok(out.includes('https://new.example.com'), 'the domain pair stays bare (it appears in many forms)');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('config patching applies every pair once, even when a value contains another source', async () => {
   const fs = require('fs');
   const os = require('os');
