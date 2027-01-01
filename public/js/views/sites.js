@@ -111,6 +111,7 @@ window.SitesView = (() => {
         location.hash = '#/files?path=' + encodeURIComponent((s.docroot || '') + '/public');
       }, title: 'Files' }, '📂'),
       ui.el('button', { class: 'btn btn-sm', onclick: () => folderModal(root, me, s), title: 'Folder' }, '🗂'),
+      ui.el('button', { class: 'btn btn-sm', onclick: () => logsModal(root, me, s), title: 'Logs & traffic' }, '📜'),
       ui.el('button', { class: 'btn btn-sm', onclick: () => dnsModal(root, me, s), title: 'DNS' }, '🧭'),
       ui.el('button', { class: 'btn btn-sm', onclick: () => wpModal(root, me, s), title: 'WordPress' }, '🛰'),
       ui.el('button', { class: 'btn btn-sm', onclick: async () => {
@@ -205,6 +206,123 @@ window.SitesView = (() => {
       ui.toast(e.message, true);
       return { ok: false, error: e.message };
     }
+  }
+
+  /* Logs & traffic for one site: the access log parsed (with the status
+   * and path filters a person actually reaches for), the error log raw,
+   * and a daily roll-up - three views of "what is this site doing". */
+  function logsModal(root, me, site) {
+    let tab = 'traffic';
+    const state = { lines: 200, q: '' };
+    const body = ui.el('div', {});
+    const tabs = ui.el('div', { class: 'tabs', style: 'margin-bottom:12px' });
+    const panel = ui.el('div', {});
+    body.append(tabs, panel);
+    ui.modal({ title: `Logs · ${site.domain}`, body, wide: true });
+
+    const bytesTxt = (n) => (n >= 1073741824
+      ? `${(n / 1073741824).toFixed(1)} GB`
+      : n >= 1048576
+        ? `${(n / 1048576).toFixed(1)} MB`
+        : `${Math.round(n / 1024)} KB`);
+    const statusBadge = (code) => ui.badge(
+      String(code),
+      String(code).startsWith('2') ? 'green' : String(code).startsWith('3') || String(code).startsWith('4') ? 'yellow' : 'red'
+    );
+    const chips = (summary) => ui.el('div', { class: 'toolbar', style: 'gap:8px;flex-wrap:wrap' },
+      ui.badge(`${summary.total.toLocaleString()} requests`, 'blue'),
+      ui.badge(`${bytesTxt(summary.bytes)} served`, 'green'),
+      ...Object.entries(summary.statuses)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([code, n]) => ui.badge(`${code} × ${n}`, String(code).startsWith('2') ? 'green' : String(code).startsWith('4') ? 'yellow' : 'red')));
+
+    async function render() {
+      tabs.textContent = '';
+      for (const [id, label] of [['traffic', '📊 Traffic'], ['access', '📋 Access log'], ['error', '⚠️ Error log']]) {
+        const b = ui.el('button', { class: 'tab-btn' + (tab === id ? ' on' : ''), type: 'button', role: 'tab' }, label);
+        b.onclick = () => { tab = id; render(); };
+        tabs.appendChild(b);
+      }
+      panel.innerHTML = '';
+      panel.appendChild(ui.el('div', { class: 'text-dim' }, 'Loading…'));
+      try {
+        if (tab === 'traffic') await renderTraffic();
+        else if (tab === 'access') await renderAccess();
+        else await renderError();
+      } catch (e) {
+        panel.innerHTML = '';
+        panel.appendChild(ui.el('div', { class: 'banner' }, e.message));
+      }
+    }
+
+    async function renderTraffic() {
+      const t = await api.get(`/sites/${site.id}/traffic?days=30`);
+      panel.innerHTML = '';
+      if (t.note) { panel.appendChild(ui.el('div', { class: 'text-dim' }, t.note)); return; }
+      panel.appendChild(ui.el('div', { class: 'toolbar', style: 'gap:8px;flex-wrap:wrap' },
+        ui.badge(`${t.total.toLocaleString()} requests · last ${t.days} days`, 'blue'),
+        ui.badge(`${bytesTxt(t.bytes)} served`, 'green'),
+        ...Object.entries(t.statuses).sort((a, b) => b[1] - a[1]).slice(0, 6)
+          .map(([code, n]) => ui.badge(`${code} × ${n}`, String(code).startsWith('2') ? 'green' : String(code).startsWith('4') ? 'yellow' : 'red'))));
+      const rows = t.daily.map((d) => ui.el('tr', {},
+        ui.el('td', { class: 'mono' }, d.date),
+        ui.el('td', {}, d.requests.toLocaleString()),
+        ui.el('td', {}, bytesTxt(d.bytes))));
+      panel.appendChild(ui.el('div', { class: 'table-wrap', style: 'margin-top:12px' },
+        ui.el('table', {},
+          ui.el('thead', {}, ui.el('tr', {}, ui.el('th', {}, 'Day'), ui.el('th', {}, 'Requests'), ui.el('th', {}, 'Bytes'))),
+          ui.el('tbody', {}, ...(rows.length ? rows : [ui.el('tr', {}, ui.el('td', { colspan: '3', class: 'text-dim' }, 'No requests in this window.'))])))));
+      if (t.topPaths.length) {
+        panel.appendChild(ui.el('h3', { style: 'margin-top:14px' }, 'Busiest paths'));
+        for (const p of t.topPaths) {
+          panel.appendChild(ui.el('div', { class: 'mono', style: 'font-size:12px;padding:2px 0;word-break:break-all' },
+            ui.el('span', { class: 'text-dim' }, `${p.count}× `), p.path));
+        }
+      }
+    }
+
+    async function renderAccess() {
+      const l = await api.get(`/sites/${site.id}/logs?kind=access&lines=${state.lines}&q=${encodeURIComponent(state.q)}`);
+      panel.innerHTML = '';
+      const linesSel = ui.el('select', {});
+      for (const n of [100, 200, 500, 1000]) linesSel.appendChild(ui.el('option', { value: String(n) }, `${n} lines`));
+      linesSel.value = String(state.lines);
+      const qIn = ui.el('input', { type: 'text', placeholder: 'filter: path, IP or status…' });
+      qIn.value = state.q;
+      qIn.style.flex = '1';
+      const go = ui.el('button', { class: 'btn btn-primary btn-sm' }, '↻ Apply');
+      linesSel.onchange = () => { state.lines = Number(linesSel.value); render(); };
+      go.onclick = () => { state.q = qIn.value.trim(); render(); };
+      qIn.onkeydown = (e) => { if (e.key === 'Enter') { state.q = qIn.value.trim(); render(); } };
+      panel.appendChild(ui.el('div', { class: 'toolbar', style: 'gap:8px' }, linesSel, qIn, go));
+      if (l.note) { panel.appendChild(ui.el('div', { class: 'text-dim', style: 'margin-top:10px' }, l.note)); return; }
+      panel.appendChild(ui.el('div', { style: 'margin-top:10px' }, chips(l.summary)));
+      const rows = l.lines.map((e) => ui.el('tr', {},
+        ui.el('td', { class: 'text-dim', style: 'white-space:nowrap;font-size:11.5px' }, e.time),
+        ui.el('td', {}, statusBadge(e.status)),
+        ui.el('td', { class: 'mono', style: 'font-size:11.5px' }, e.method),
+        ui.el('td', { class: 'mono', style: 'word-break:break-all;font-size:11.5px' }, e.path.length > 140 ? `${e.path.slice(0, 140)}…` : e.path),
+        ui.el('td', { class: 'mono', style: 'font-size:11px;white-space:nowrap' }, e.ip)));
+      panel.appendChild(ui.el('div', { class: 'table-wrap', style: 'margin-top:10px' },
+        ui.el('table', {},
+          ui.el('thead', {}, ui.el('tr', {},
+            ui.el('th', {}, 'Time'), ui.el('th', {}, 'Status'), ui.el('th', {}, 'Method'), ui.el('th', {}, 'Path'), ui.el('th', {}, 'IP'))),
+          ui.el('tbody', {}, ...(rows.length ? rows : [ui.el('tr', {}, ui.el('td', { colspan: '5', class: 'text-dim' }, state.q ? `Nothing matches "${state.q}".` : 'No log lines.'))])))));
+    }
+
+    async function renderError() {
+      const l = await api.get(`/sites/${site.id}/logs?kind=error&lines=${state.lines}`);
+      panel.innerHTML = '';
+      if (!l.lines.length) { panel.appendChild(ui.el('div', { class: 'text-dim', style: 'margin-top:10px' }, 'No errors logged - this is a good sign.')); return; }
+      panel.appendChild(ui.el('div', { class: 'text-dim', style: 'margin-top:10px' }, `Last ${l.lines.length} lines from ${l.source}:`));
+      panel.appendChild(ui.el('div', {
+        class: 'mono',
+        style: 'font-size:11.5px;white-space:pre-wrap;word-break:break-all;max-height:360px;overflow:auto;margin-top:8px;background:rgba(0,0,0,.25);padding:10px;border-radius:8px'
+      }, l.lines.join('\n')));
+    }
+
+    render();
   }
 
   async function dnsModal(root, me, s) {
