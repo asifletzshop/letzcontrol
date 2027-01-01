@@ -135,10 +135,12 @@ window.MailView = (() => {
       return;
     }
 
-    const [{ mailboxes, storage, domains }, { sites }] = await Promise.all([
+    const [{ mailboxes, storage, domains }, { sites }, sieve] = await Promise.all([
       api.get('/mail/mailboxes'),
-      api.get('/sites')
+      api.get('/sites'),
+      api.get('/mail/sieve').catch(() => null)
     ]);
+    const sieveData = sieve && sieve.ok ? sieve : { rules: {}, catchalls: {}, package: false, conf: false };
     const totalStorage = Object.values(storage || {}).reduce((a, b) => a + (Number(b) || 0), 0);
     const queueCount = (status.queue && status.queue.count) || 0;
     const webmailUrl = status.webmail.installed ? status.webmail.url : null;
@@ -181,7 +183,7 @@ window.MailView = (() => {
          * is a measured figure, so it goes in after the card exists. */
         storedCard.querySelector('.stat-value').textContent = bytes(totalStorage);
         if (queueCount) box.appendChild(queueCard(root, me, status.queue));
-        box.appendChild(mailboxSection(root, me, mailboxes, storage, sites, webmailUrl));
+        box.appendChild(mailboxSection(root, me, mailboxes, storage, sites, webmailUrl, sieveData));
         return box;
       }
 
@@ -658,7 +660,7 @@ window.MailView = (() => {
    *  Grouped, because a domain is the unit that matters: it has its own DNS,
    *  its own DKIM key and its own storage, and a flat list of addresses
    *  scatters those apart. */
-  function mailboxSection(root, me, mailboxes, storage, sites, webmailUrl) {
+  function mailboxSection(root, me, mailboxes, storage, sites, webmailUrl, sieveData) {
     const box = ui.el('div', {});
     const rebuild = () => {
       box.innerHTML = '';
@@ -726,9 +728,15 @@ window.MailView = (() => {
             ? ui.el('span', { class: 'text-dim', style: 'font-size:12px' }, `· ${bytes(storage[domain])} stored`)
             : null,
           ui.el('span', { class: 'spacer' }),
+          ui.el('button', {
+            class: 'btn btn-sm',
+            style: sieveData.catchalls[domain] ? 'border-color:var(--accent)' : '',
+            onclick: () => catchallModal(root, me, domain, list, sieveData),
+            title: 'What happens to mail for addresses of this domain that do not exist'
+          }, sieveData.catchalls[domain] ? `🌐 Catch-all: on` : '🌐 Catch-all'),
           readinessBadge(domain, root, me));
         group.appendChild(head);
-        group.appendChild(mailboxTable(root, me, list, webmailUrl, sites));
+        group.appendChild(mailboxTable(root, me, list, webmailUrl, sites, sieveData));
         box.appendChild(group);
       }
     };
@@ -794,7 +802,7 @@ window.MailView = (() => {
     return badge;
   }
 
-  function mailboxTable(root, me, list, webmailUrl, sites) {
+  function mailboxTable(root, me, list, webmailUrl, sites, sieveData) {
     const rows = list.map((mb) => ui.el('tr', {},
       ui.el('td', { class: 'mono' }, mb.username),
       ui.el('td', {}, sizeLabel(mb.quota_bytes)),
@@ -811,6 +819,13 @@ window.MailView = (() => {
           title: `Open ${mb.username} in webmail`
         }, '🌐 Webmail ↗') : null,
         webmailUrl ? ' ' : '',
+        ui.el('button', {
+          class: 'btn btn-sm',
+          onclick: () => sieveModal(root, me, mb),
+          title: 'Forwarding and auto-reply for this address'
+        }, (sieveData.rules[mb.username]
+          && (sieveData.rules[mb.username].forward.enabled || sieveData.rules[mb.username].autoReply.enabled))
+          ? '✨ Rules •' : '✨ Rules'), ' ',
         ui.el('button', { class: 'btn btn-sm', onclick: () => mailboxModal(root, me, mb, sites) }, '🔑 Password'), ' ',
         copyButton(mb.username),
         ' ',
@@ -849,6 +864,123 @@ window.MailView = (() => {
       }
     };
     return b;
+  }
+
+  /* -------------------------------------------------- sieve modal --- */
+  /* Forwarding and auto-reply for one address. The state comes fresh from
+   * the API (another tab may have saved since the page loaded); the script
+   * itself is regenerated server-side from exactly these fields. */
+  async function sieveModal(root, me, mb) {
+    const body = ui.el('div', {}, ui.el('p', { class: 'text-dim', style: 'font-size:13px' }, 'Loading…'));
+    const m = ui.modal({ title: `Rules for ${mb.username}`, body });
+    let data;
+    try {
+      data = await api.get('/mail/sieve');
+    } catch (e) {
+      body.textContent = '';
+      body.appendChild(ui.el('p', {}, e.message));
+      return;
+    }
+    const cur = data.rules[mb.username] || {
+      forward: { enabled: false, to: [], mode: 'keep' },
+      autoReply: { enabled: false, subject: '', message: '' }
+    };
+    body.textContent = '';
+
+    if (!data.package || !data.conf) {
+      body.appendChild(ui.el('div', { class: 'banner', style: 'margin-bottom:10px' },
+        data.package
+          ? 'Sieve is installed but not wired up yet - the first save configures it.'
+          : 'Sieve support is not installed on this server yet - the first save installs it (one apt run).'));
+    }
+
+    const fwOn = ui.el('input', { type: 'checkbox' });
+    fwOn.checked = cur.forward.enabled;
+    const fwTo = ui.el('textarea', {
+      rows: '3', placeholder: 'one address per line, e.g. backup@example.com',
+      style: 'width:100%;font-family:monospace;font-size:12.5px'
+    });
+    fwTo.value = (cur.forward.to || []).join('\n');
+    const fwMode = ui.el('select', {},
+      ui.el('option', { value: 'keep' }, 'Keep a copy in this mailbox'),
+      ui.el('option', { value: 'move' }, 'Move - no local copy'));
+    fwMode.value = cur.forward.mode === 'move' ? 'move' : 'keep';
+    body.appendChild(ui.el('div', { class: 'card', style: 'margin-bottom:10px' },
+      ui.el('label', {}, fwOn, ' Forward every message received here'),
+      ui.el('div', { style: 'margin-top:6px' }, fwTo),
+      ui.el('label', { style: 'margin-top:6px;display:block' }, 'Then: ', fwMode)));
+
+    const arOn = ui.el('input', { type: 'checkbox' });
+    arOn.checked = cur.autoReply.enabled;
+    const arSub = ui.el('input', { type: 'text', placeholder: 'Out of office', style: 'width:100%' });
+    arSub.value = cur.autoReply.subject || '';
+    const arMsg = ui.el('textarea', {
+      rows: '4', placeholder: 'I am away until Monday and will reply then…',
+      style: 'width:100%;font-size:12.5px'
+    });
+    arMsg.value = cur.autoReply.message || '';
+    body.appendChild(ui.el('div', { class: 'card', style: 'margin-bottom:10px' },
+      ui.el('label', {}, arOn, ' Auto-reply (vacation)'),
+      ui.el('label', {}, 'Subject', arSub),
+      ui.el('label', {}, 'Message', arMsg),
+      ui.el('p', { class: 'text-dim', style: 'margin:6px 0 0;font-size:12px' },
+        'At most one reply per sender per day - never to mailing lists, machines or mail marked spam.')));
+
+    const actions = ui.el('div', { class: 'modal-actions' });
+    const cancel = ui.el('button', { class: 'btn' }, 'Cancel');
+    const save = ui.el('button', { class: 'btn btn-primary' }, 'Save rules');
+    actions.append(cancel, save);
+    body.appendChild(actions);
+    cancel.onclick = m.close;
+    save.onclick = async () => {
+      const settings = {
+        forward: { enabled: fwOn.checked, to: fwTo.value.split(/\n+/), mode: fwMode.value },
+        autoReply: { enabled: arOn.checked, subject: arSub.value, message: arMsg.value }
+      };
+      save.disabled = true;
+      try {
+        const r = await api.post('/mail/sieve', { username: mb.username, settings });
+        if (r.error) throw new Error(r.error);
+        m.close();
+        ui.toast(`Rules saved for ${mb.username}`);
+        load(root, me);
+      } catch (e) { ui.toast(e.message, true); save.disabled = false; }
+    };
+  }
+
+  /* Per-domain catch-all: mail for addresses that do not exist lands in a
+   * chosen mailbox instead of bouncing. The two queries behind it are
+   * written by ensureSieve; this only flips the row they read. */
+  function catchallModal(root, me, domain, list, sieveData) {
+    const body = ui.el('div', {});
+    const sel = ui.el('select', { style: 'width:100%' },
+      ui.el('option', { value: '' }, 'Off - unknown addresses are rejected as usual'),
+      ...list.map((mb) => ui.el('option', { value: mb.username }, mb.username)));
+    const current = sieveData.catchalls[domain] || '';
+    sel.value = list.some((mb) => mb.username === current) ? current : '';
+    body.appendChild(ui.el('label', {}, `Deliver unknown addresses on ${domain} to:`, sel));
+    body.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:12.5px' },
+      'With a catch-all on, mail to any address of this domain that is not a real mailbox is accepted ' +
+      'and delivered here instead of bounced. Only turn it on if you really want everything - ' +
+      'typo addresses and spam included.'));
+
+    const actions = ui.el('div', { class: 'modal-actions' });
+    const cancel = ui.el('button', { class: 'btn' }, 'Cancel');
+    const save = ui.el('button', { class: 'btn btn-primary' }, 'Save');
+    actions.append(cancel, save);
+    body.appendChild(actions);
+    const m = ui.modal({ title: `Catch-all for ${domain}`, body });
+    cancel.onclick = m.close;
+    save.onclick = async () => {
+      save.disabled = true;
+      try {
+        const r = await api.post('/mail/sieve/catchall', { domain, target: sel.value || null });
+        if (r.error) throw new Error(r.error);
+        m.close();
+        ui.toast(sel.value ? `Catch-all for ${domain} → ${sel.value}` : `Catch-all off for ${domain}`);
+        load(root, me);
+      } catch (e) { ui.toast(e.message, true); save.disabled = false; }
+    };
   }
 
   /* -------------------------------------------------- mailbox modal -- */

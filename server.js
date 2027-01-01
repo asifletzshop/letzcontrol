@@ -159,6 +159,23 @@ mail
   })
   .catch((e) => console.error('[letzControl] mailbox size sync:', e.message));
 
+/* Sieve (forwarding, auto-reply, catch-all): same contract - idempotent,
+ * Dovecot only restarted when something actually changed, and a config
+ * doveconf refuses is already rolled back before this sees it. Runs after
+ * the quota sync so the combined user_query lands last (and its table
+ * exists before either query that reads it is written). A RESTART, not a
+ * reload: the change adds a plugin to the lmtp scope, and workers that
+ * already run keep the config they started with. */
+mail
+  .ensureSieve()
+  .then(async (r) => {
+    if (r.error) return console.error('[letzControl] sieve not applied:', r.error);
+    if (!r.changed) return;
+    const restart = await run('systemctl try-restart dovecot');
+    if (!restart.ok) console.error('[letzControl] sieve needs dovecot restarted:', restart.stderr);
+  })
+  .catch((e) => console.error('[letzControl] sieve sync:', e.message));
+
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
