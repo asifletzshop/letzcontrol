@@ -107,6 +107,74 @@ window.WordpressView = (() => {
     });
   }
 
+  /* ---------------------------------------------------- cron -------- */
+  /* Real WP-cron: system schedule on/off, what is due next, and the
+   * proof run the server performs when enabling. */
+  async function cronModal(root, me, id, refresh) {
+    const body = ui.el('div', {});
+    const m = ui.modal({ title: 'WordPress cron', body, wide: true });
+
+    const render = async () => {
+      body.innerHTML = '';
+      body.appendChild(ui.el('div', { class: 'text-dim' }, 'Loading scheduled events…'));
+      let d;
+      try {
+        d = await api.get(`/wordpress/${id}/cron`);
+      } catch (e) {
+        body.innerHTML = '';
+        body.appendChild(ui.el('div', { class: 'banner' }, e.message));
+        return;
+      }
+      body.innerHTML = '';
+      body.appendChild(ui.el('div', { class: 'toolbar', style: 'gap:8px;flex-wrap:wrap' },
+        ui.badge(d.systemCron ? 'system cron: ON' : 'system cron: OFF', d.systemCron ? 'green' : 'red'),
+        ui.badge(d.loopbackDisabled ? 'loopback cron: OFF' : 'loopback cron: ON', d.loopbackDisabled ? 'green' : 'yellow')));
+      body.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:13px;margin:6px 0 0' },
+        d.systemCron
+          ? `A system cron entry runs the due events every ${d.intervalMinutes} minutes, so scheduled posts and queued updates fire even when nobody visits. WordPress's own loopback cron is off (WP_CRON = false).`
+          : 'WordPress only runs cron when somebody visits the site - on a quiet site, scheduled posts miss their window. A system cron fixes that.'));
+
+      const toggle = ui.el('button', { class: d.systemCron ? 'btn' : 'btn-primary', style: 'margin-top:10px' },
+        d.systemCron ? '⏰ Turn system cron off (restore WordPress cron)' : '⏰ Enable system cron (recommended)');
+      body.appendChild(toggle);
+      toggle.onclick = async () => {
+        toggle.disabled = true;
+        try {
+          const r = await api.post(`/wordpress/${id}/cron`, { enabled: !d.systemCron });
+          if (r.enabled) {
+            ui.toast(r.testRun && r.testRun.ok
+              ? `System cron enabled · test run: ${(r.testRun.output || '').slice(0, 90)}`
+              : 'System cron enabled');
+          } else {
+            ui.toast('System cron off - WordPress cron runs on visits again');
+          }
+          await render();
+          if (refresh) refresh();
+        } catch (e) {
+          ui.toast(e.message, true);
+          toggle.disabled = false;
+        }
+      };
+
+      body.appendChild(ui.el('h3', { style: 'margin-top:16px' },
+        d.events.length ? `Next scheduled events (${d.events.length})` : 'Scheduled events'));
+      if (!d.events.length) {
+        body.appendChild(ui.el('div', { class: 'text-dim', style: 'font-size:12.5px' },
+          'Nothing scheduled - or WordPress could not list its events.'));
+      }
+      for (const e of d.events) {
+        body.appendChild(ui.el('div', { style: 'font-size:12.5px;padding:3px 0;display:flex;gap:10px;align-items:baseline' },
+          ui.el('span', { class: 'mono', style: 'flex:1;word-break:break-all' }, e.name),
+          ui.el('span', { class: 'text-dim', style: 'white-space:nowrap' }, e.schedule),
+          ui.el('span', { class: 'text-dim', style: 'white-space:nowrap' }, e.nextRun)));
+      }
+      body.appendChild(ui.el('div', { class: 'text-dim', style: 'font-size:12px;margin-top:12px' },
+        `Runs as: ${d.log}`));
+    };
+
+    await render();
+  }
+
   /* ---------------------------------------------------- backup ----- */
   /* One-click WordPress backup: files + databases in one archive, with
    * restore that takes a snapshot of the current state first - so
@@ -212,6 +280,7 @@ window.WordpressView = (() => {
       }, '⬅ All sites'),
       domainEl,
       ui.el('span', { class: 'spacer' }),
+      ui.el('button', { class: 'btn', onclick: () => cronModal(root, me, id, refresh) }, '⏰ Cron'),
       ui.el('button', { class: 'btn', onclick: () => backupModal(root, me, id, refresh) }, '📦 Backup'),
       ui.el('button', { class: 'btn', onclick: () => cacheModal(root, me, id, refresh) }, '🧹 Purge cache'),
       ui.el('button', { class: 'btn', onclick: refresh }, '↻ Refresh')
@@ -389,7 +458,7 @@ window.WordpressView = (() => {
       if (actions.includes('update') && it.hasUpdate) btns.push(act(it.slug, 'update', '⬆ Update'));
       if (actions.includes('activate') && !active) btns.push(act(it.slug, 'activate', '▶ Activate'));
       if (actions.includes('deactivate') && active) btns.push(act(it.slug, 'deactivate', '⏸ Deactivate'));
-      if (kind === 'plugin') {
+      if (kind === 'plugin' || kind === 'theme') {
         // toggle button: text = the action (turn auto-updates off/on)
         const b = act(
           it.slug,
@@ -397,8 +466,8 @@ window.WordpressView = (() => {
           it.autoUpdate ? '⏲ Auto off' : '⏲ Auto on'
         );
         b.title = it.autoUpdate
-          ? 'Auto-updates are ON for this plugin — click to turn off'
-          : 'Auto-updates are OFF for this plugin — click to turn on';
+          ? `Auto-updates are ON for this ${kind} — click to turn off`
+          : `Auto-updates are OFF for this ${kind} — click to turn on`;
         btns.push(b);
       }
       if (actions.includes('delete') && !active) btns.push(act(it.slug, 'delete', '🗑', true));
