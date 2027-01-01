@@ -27,7 +27,8 @@ window.MailView = (() => {
   const tabsFor = (me) => [
     { id: 'mailboxes', label: 'Mailboxes', icon: '✉️' },
     ...(me && me.role === 'admin'
-      ? [{ id: 'webmailadmin', label: 'Webmail administration', icon: '🛡' }]
+      ? [{ id: 'webmailadmin', label: 'Webmail administration', icon: '🛡' },
+        { id: 'dmarc', label: 'DMARC reports', icon: '📊' }]
       : []),
     { id: 'server', label: 'Mail server', icon: '⚙️' }
   ];
@@ -203,6 +204,8 @@ window.MailView = (() => {
         return box;
       }
 
+      if (id === 'dmarc') return dmarcPanel();
+
       /* Mail server: everything operational. */
       const box = ui.el('div', {});
       const svc = status.services;
@@ -282,6 +285,99 @@ window.MailView = (() => {
     tabs.show(activeTab);
     tabs.setBadge('mailboxes', String(mailboxes.length));
     tabs.setBadge('server', queueCount ? `${queueCount} queued` : null, !!queueCount);
+  }
+
+  /* ---------------------- DMARC aggregate reports ---------------------- */
+  /* Fetched when the tab opens: the parse walks every postmaster maildir
+   * on this server, and most sessions never look at this tab. */
+
+  const dmarcDay = (sec) => (sec ? new Date(sec * 1000).toISOString().slice(0, 10) : '—');
+
+  function dmarcPanel() {
+    const card = ui.el('div', { class: 'card' },
+      ui.el('h3', {}, '📊 DMARC aggregate reports'),
+      ui.el('p', { class: 'text-dim', style: 'font-size:13px' }, 'Reading postmaster mailboxes…'));
+
+    api.get('/mail/dmarc').then((d) => {
+      card.innerHTML = '';
+      card.appendChild(ui.el('h3', {}, '📊 DMARC aggregate reports'));
+
+      if (!d.reports.length) {
+        card.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:13px;max-width:72ch' },
+          d.mailboxes.length
+            ? `${d.mailboxes.length} postmaster mailbox(es) on this server, and no reports in them yet. ` +
+              'Senders (Google, Microsoft, Yahoo…) publish aggregates daily or weekly - they appear here as they arrive.'
+            : 'No postmaster@ mailbox exists on this server. DMARC aggregate reports are addressed to ' +
+              'postmaster@<domain> on the server that receives the domain\'s mail (its MX).'));
+      } else {
+        const rows = d.reports.map((rep) => {
+          const s = rep.summary;
+          const disp = s.reject > 0 ? [`reject ${s.reject}`, 'red']
+            : s.quarantine > 0 ? [`quarantine ${s.quarantine}`, 'yellow']
+              : ['none', 'green'];
+          const pct = (n) => (s.total ? Math.round((n / s.total) * 100) : 0);
+          const rateBadge = (n) => {
+            const p = pct(n);
+            return ui.badge(`${p}%`, p === 100 ? 'green' : p >= 90 ? 'yellow' : 'red');
+          };
+          const tr = ui.el('tr', { style: 'cursor:pointer' },
+            ui.el('td', {}, `${dmarcDay(rep.begin)} → ${dmarcDay(rep.end)}`),
+            ui.el('td', {}, ui.el('strong', {}, rep.org || '?'),
+              ui.el('div', { class: 'text-dim', style: 'font-size:11.5px' }, rep.domain || '')),
+            ui.el('td', {}, String(s.sources)),
+            ui.el('td', {}, s.total.toLocaleString()),
+            ui.el('td', {}, ui.badge(disp[0], disp[1])),
+            ui.el('td', {}, rateBadge(s.spfPass)),
+            ui.el('td', {}, rateBadge(s.dkimPass)));
+          tr.onclick = () => dmarcDetail(rep);
+          return tr;
+        });
+        card.appendChild(ui.el('div', { class: 'table-wrap' },
+          ui.el('table', {},
+            ui.el('thead', {}, ui.el('tr', {},
+              ...['Period', 'Submitter', 'Sources', 'Volume', 'Disposition', 'SPF', 'DKIM']
+                .map((h) => ui.el('th', {}, h)))),
+            ui.el('tbody', {}, ...rows))));
+        if (d.parseErrors) {
+          card.appendChild(ui.el('p', { class: 'text-dim', style: 'margin:8px 0 0;font-size:12px' },
+            `${d.parseErrors} report-looking message(s) could not be parsed.`));
+        }
+      }
+      if (d.mailboxes.length) {
+        card.appendChild(ui.el('p', { class: 'text-dim', style: 'margin:10px 0 0;font-size:12px' },
+          `Mailboxes read: ${d.mailboxes.map((m) => `${m.domain} (${m.messages})`).join(', ')}`));
+      }
+    }).catch((e) => {
+      card.innerHTML = '';
+      card.appendChild(ui.el('h3', {}, '📊 DMARC aggregate reports'));
+      card.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:13px' }, e.message));
+    });
+    return card;
+  }
+
+  function dmarcDetail(rep) {
+    const s = rep.summary;
+    const body = ui.el('div', {});
+    body.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:12.5px;margin-top:0' },
+      `Report ${rep.reportId || '—'} · ${dmarcDay(rep.begin)} → ${dmarcDay(rep.end)} · ` +
+      `${s.total.toLocaleString()} messages across ${s.sources} source(s)` +
+      (rep.email ? ` · sent to ${rep.email}` : '')));
+    const rows = [...rep.rows].sort((a, b) => b.count - a.count).map((r) => ui.el('tr', {},
+      ui.el('td', { class: 'mono' }, r.ip || '—'),
+      ui.el('td', {}, r.count.toLocaleString()),
+      ui.el('td', {}, r.headerFrom || '—'),
+      ui.el('td', {}, ui.badge(r.disposition || '?',
+        r.disposition === 'reject' ? 'red' : r.disposition === 'quarantine' ? 'yellow' : 'gray')),
+      ui.el('td', {}, ui.badge(r.spf || '?', r.spf === 'pass' ? 'green' : 'red')),
+      ui.el('td', {}, ui.badge(r.dkim || '?', r.dkim === 'pass' ? 'green' : 'red')),
+      ui.el('td', { class: 'text-dim' }, `${r.authSpf || '—'} / ${r.authDkim || '—'}`)));
+    body.appendChild(ui.el('div', { class: 'table-wrap' },
+      ui.el('table', {},
+        ui.el('thead', {}, ui.el('tr', {},
+          ...['Source IP', 'Count', 'From', 'Disposition', 'SPF', 'DKIM', 'Auth (spf/dkim)']
+            .map((h) => ui.el('th', {}, h)))),
+        ui.el('tbody', {}, ...rows))));
+    ui.modal({ title: `DMARC: ${rep.domain || rep.org || 'report'}`, body, wide: true });
   }
 
   function clientRow(protocol, host, port, note) {
