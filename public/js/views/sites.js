@@ -508,7 +508,7 @@ window.SitesView = (() => {
 
     async function render() {
       tabs.textContent = '';
-      for (const [id, label] of [['traffic', '📊 Traffic'], ['access', '📋 Access log'], ['error', '⚠️ Error log']]) {
+      for (const [id, label] of [['traffic', '📊 Traffic'], ['uptime', '📈 Uptime'], ['access', '📋 Access log'], ['error', '⚠️ Error log']]) {
         const b = ui.el('button', { class: 'tab-btn' + (tab === id ? ' on' : ''), type: 'button', role: 'tab' }, label);
         b.onclick = () => { tab = id; render(); };
         tabs.appendChild(b);
@@ -517,6 +517,7 @@ window.SitesView = (() => {
       panel.appendChild(ui.el('div', { class: 'text-dim' }, 'Loading…'));
       try {
         if (tab === 'traffic') await renderTraffic();
+        else if (tab === 'uptime') await renderUptime();
         else if (tab === 'access') await renderAccess();
         else await renderError();
       } catch (e) {
@@ -534,19 +535,74 @@ window.SitesView = (() => {
         ui.badge(`${bytesTxt(t.bytes)} served`, 'green'),
         ...Object.entries(t.statuses).sort((a, b) => b[1] - a[1]).slice(0, 6)
           .map(([code, n]) => ui.badge(`${code} × ${n}`, String(code).startsWith('2') ? 'green' : String(code).startsWith('4') ? 'yellow' : 'red'))));
+      const maxReq = Math.max(1, ...t.daily.map((d) => d.requests));
       const rows = t.daily.map((d) => ui.el('tr', {},
         ui.el('td', { class: 'mono' }, d.date),
-        ui.el('td', {}, d.requests.toLocaleString()),
+        ui.el('td', {},
+          ui.el('div', { style: 'display:flex;gap:8px;align-items:center' },
+            ui.el('span', { style: 'min-width:66px;display:inline-block' }, d.requests.toLocaleString()),
+            ui.el('div', {
+              style: `height:7px;border-radius:4px;background:var(--accent);max-width:150px;`
+                + `width:${Math.max(2, Math.round((d.requests / maxReq) * 100))}%`
+            }))),
+        ui.el('td', {}, d.errors
+          ? ui.badge(String(d.errors), 'red')
+          : ui.el('span', { class: 'text-dim' }, '0')),
         ui.el('td', {}, bytesTxt(d.bytes))));
       panel.appendChild(ui.el('div', { class: 'table-wrap', style: 'margin-top:12px' },
         ui.el('table', {},
-          ui.el('thead', {}, ui.el('tr', {}, ui.el('th', {}, 'Day'), ui.el('th', {}, 'Requests'), ui.el('th', {}, 'Bytes'))),
-          ui.el('tbody', {}, ...(rows.length ? rows : [ui.el('tr', {}, ui.el('td', { colspan: '3', class: 'text-dim' }, 'No requests in this window.'))])))));
+          ui.el('thead', {}, ui.el('tr', {},
+            ui.el('th', {}, 'Day'), ui.el('th', {}, 'Requests'), ui.el('th', {}, 'Errors'), ui.el('th', {}, 'Bytes'))),
+          ui.el('tbody', {}, ...(rows.length ? rows : [ui.el('tr', {}, ui.el('td', { colspan: '4', class: 'text-dim' }, 'No requests in this window.'))])))));
       if (t.topPaths.length) {
         panel.appendChild(ui.el('h3', { style: 'margin-top:14px' }, 'Busiest paths'));
         for (const p of t.topPaths) {
           panel.appendChild(ui.el('div', { class: 'mono', style: 'font-size:12px;padding:2px 0;word-break:break-all' },
             ui.el('span', { class: 'text-dim' }, `${p.count}× `), p.path));
+        }
+      }
+    }
+
+    async function renderUptime() {
+      const u = await api.get(`/sites/${site.id}/uptime?days=7`);
+      panel.innerHTML = '';
+      if (!u.checks) {
+        panel.appendChild(ui.el('div', { class: 'text-dim', style: 'margin-top:10px' },
+          'No checks recorded yet - the prober runs every 5 minutes, so history starts now.'));
+        return;
+      }
+      const pctColor = u.uptimePct >= 99.9 ? 'green' : u.uptimePct >= 99 ? 'yellow' : 'red';
+      panel.appendChild(ui.el('div', { class: 'toolbar', style: 'gap:8px;flex-wrap:wrap' },
+        ui.badge(`${u.uptimePct}% uptime · last ${u.days} days`, pctColor),
+        ui.badge(`${u.checks.toLocaleString()} checks`, 'blue'),
+        ui.badge('every ~5 min', 'gray'),
+        ui.badge(`${u.retentionDays} days kept`, 'gray')));
+      const rows = u.daily.map((d) => ui.el('tr', {},
+        ui.el('td', { class: 'mono' }, d.date),
+        ui.el('td', {},
+          ui.el('div', {
+            style: `height:8px;border-radius:4px;min-width:120px;background:`
+              + `${d.uptimePct >= 99.9 ? 'var(--accent)' : d.uptimePct >= 99 ? 'var(--warn)' : 'var(--danger)'};`
+              + `width:${Math.max(d.uptimePct, 1)}%`
+          })),
+        ui.el('td', {}, `${d.uptimePct}%`),
+        ui.el('td', {}, String(d.checks)),
+        ui.el('td', {}, d.errors ? ui.badge(String(d.errors), 'red') : ui.el('span', { class: 'text-dim' }, '0')),
+        ui.el('td', { class: 'text-dim' }, d.avgMs ? `${d.avgMs} ms` : '—')));
+      panel.appendChild(ui.el('div', { class: 'table-wrap', style: 'margin-top:12px' },
+        ui.el('table', {},
+          ui.el('thead', {}, ui.el('tr', {},
+            ui.el('th', {}, 'Day'), ui.el('th', {}, ''), ui.el('th', {}, 'Uptime'),
+            ui.el('th', {}, 'Checks'), ui.el('th', {}, 'Failures'), ui.el('th', {}, 'Avg response'))),
+          ui.el('tbody', {}, ...rows))));
+      if (u.outages.length) {
+        panel.appendChild(ui.el('h3', { style: 'margin-top:14px' }, 'Recent failures'));
+        for (const o of u.outages.slice(0, 10)) {
+          panel.appendChild(ui.el('div', { style: 'font-size:12.5px;padding:2px 0' },
+            ui.badge(o.status, 'red'), ' ',
+            ui.el('span', { class: 'text-dim' }, new Date(o.at).toLocaleString()),
+            o.code ? ui.el('span', { class: 'text-dim' }, ` · HTTP ${o.code}`) : null,
+            o.ms ? ui.el('span', { class: 'text-dim' }, ` · ${o.ms} ms`) : null));
         }
       }
     }

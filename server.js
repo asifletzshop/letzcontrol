@@ -59,6 +59,10 @@ sites.migrateAppPorts().catch((e) => console.error('[letzControl] app port migra
  * and must be true on any box the panel is installed on. */
 mail.startOutboundProbe();
 
+/* Site uptime: one pass at boot, then every five minutes - the Uptime
+ * tab reads what this writes. */
+sites.startUptimeWorker();
+
 const vhostSync = Promise.all([sites.syncVhosts(), sites.ensureHttpsDefault()])
   .then(async ([rewritten, httpsDefault]) => {
     /* The /webmail alias, into vhosts written before it existed - after the
