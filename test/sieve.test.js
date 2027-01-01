@@ -26,7 +26,8 @@ test('forwarding keeps a copy with redirect :copy, one action per address', () =
   const s = base();
   s.forward = { enabled: true, to: ['a@example.com', 'b@example.com'], mode: 'keep' };
   const out = mail.sieveScript(s, ADDR);
-  assert.ok(out.includes('require ["copy", "redirect"];'), out.split('\n')[0]);
+  assert.ok(out.includes('require ["copy"];'), `require line: ${out.split('\n')[0]}`);
+  assert.ok(!out.includes('"redirect"'), 'redirect is a base command - requiring it fails to compile');
   assert.ok(out.includes('redirect :copy "a@example.com";'));
   assert.ok(out.includes('redirect :copy "b@example.com";'));
   assert.ok(!out.includes('discard'), 'keep mode never discards');
@@ -41,6 +42,7 @@ test('move mode forwards without :copy and discards the local copy', () => {
   assert.ok(!out.includes(':copy'));
   assert.ok(out.includes('discard;'), 'move mode ends with discard');
   assert.ok(!out.includes('"copy"'), 'copy extension not required when unused');
+  assert.ok(!out.includes('require'), 'base commands only: no require line at all');
 });
 
 test('the auto-reply block guards against loops, lists and spam', () => {
@@ -69,7 +71,7 @@ test('auto-reply runs before forwarding, so a moved message still answers', () =
    * blocks themselves: the vacation guard, then the redirect */
   assert.ok(out.indexOf('if not anyof (') < out.indexOf('redirect "'),
     'vacation block first, forward after');
-  assert.ok(out.includes('require ["redirect", "vacation"];'),
+  assert.ok(out.includes('require ["vacation"];'),
     `require line: ${out.split('\n')[0]}`);
 });
 
