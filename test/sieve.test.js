@@ -145,3 +145,13 @@ test('the combined mailbox map keeps the original row and adds catch-all only fo
   assert.ok(q.includes(`'%s' NOT IN (SELECT username FROM mailboxes)`), 'never shadows a real mailbox');
   assert.equal((q.match(/SELECT username FROM mailboxes/g) || []).length, 1, 'single guard subquery');
 });
+
+test('domain_settings is created with the collation mailboxes uses', () => {
+  /* The join in both catch-all queries compares domain_settings columns
+   * against mailboxes'. A table created with the DATABASE default here
+   * (utf8mb4_unicode_ci) instead of the charset default mailboxes got
+   * (utf8mb4_general_ci) fails every user_query with "Illegal mix of
+   * collations" - i.e. all mail delivery - so the DDL pins it. */
+  assert.ok(mail.DOMAIN_SETTINGS_DDL.includes('COLLATE=utf8mb4_general_ci'), mail.DOMAIN_SETTINGS_DDL);
+  assert.ok(mail.DOMAIN_SETTINGS_DDL.includes('domain VARCHAR(253) NOT NULL PRIMARY KEY'));
+});
