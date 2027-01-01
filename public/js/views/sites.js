@@ -303,7 +303,9 @@ window.SitesView = (() => {
             });
             m.close();
             const skipped = (r.skipped || []).length;
-            ui.toast(`Cloned to ${target}` + (skipped ? ` · ${skipped} item(s) skipped` : ''));
+            ui.toast(`Cloned to ${target}`
+              + (r.replacedVia === 'wp-cli' ? ' · URLs swapped by wp-cli' : '')
+              + (skipped ? ` · ${skipped} item(s) skipped` : ''));
             load(root, me);
           } catch (e) {
             /* the target is a half-filled shell - remove it so the list stays honest */

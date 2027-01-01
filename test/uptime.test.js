@@ -20,6 +20,22 @@ const now = Date.now();
 const line = (agoMs, status, code, ms) =>
   JSON.stringify({ at: now - agoMs, status, code: code || 0, ms: ms || 0 });
 
+test('WordPress is detected by its loader in the wp-cli layout', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-detect-'));
+  try {
+    assert.equal(sites.hasWordPress(dir), false, 'an empty docroot is not WordPress');
+    fs.mkdirSync(path.join(dir, 'public'));
+    assert.equal(sites.hasWordPress(dir), false, 'public/ alone is not WordPress');
+    fs.writeFileSync(path.join(dir, 'public', 'wp-load.php'), '<?php');
+    assert.equal(sites.hasWordPress(dir), true, 'the loader decides');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('uptime: percentage, buckets and outages from mixed history', () => {
   const lines = [
     line(0, 'up', 200, 45),
