@@ -400,6 +400,9 @@ window.DnsView = (() => {
         'A zone that already exists here as a master cannot be added - remove the master copy first.'),
       ui.el('div', { class: 'toolbar', style: 'gap:8px;margin-bottom:8px' }, domIn, primIn, addBtn),
       list));
+
+    const close = ui.el('button', { class: 'btn', onclick: () => m.close() }, 'Close');
+    body.appendChild(ui.el('div', { class: 'modal-actions' }, close));
   }
 
   /* ----------------------------------------------------- DNSSEC ----- */
@@ -446,6 +449,8 @@ window.DnsView = (() => {
           } catch (e) { ui.toast(e.message, true); signBtn.disabled = false; signBtn.textContent = '🔏 Sign this zone'; }
         };
         body.appendChild(signBtn);
+        body.appendChild(ui.el('div', { class: 'modal-actions' },
+          ui.el('button', { class: 'btn', onclick: () => m.close() }, 'Close')));
         return;
       }
 
@@ -482,6 +487,8 @@ window.DnsView = (() => {
         } catch (e) { ui.toast(e.message, true); unsign.disabled = false; }
       };
       body.appendChild(unsign);
+      body.appendChild(ui.el('div', { class: 'modal-actions' },
+        ui.el('button', { class: 'btn', onclick: () => m.close() }, 'Close')));
     };
     render();
   }

@@ -82,3 +82,23 @@ test('the signed twin lives next to the zone file', () => {
   assert.equal(dns.signedPath('example.test'), '/var/lib/bind/example.test.zone.signed');
   assert.notEqual(dns.signedPath('example.test'), dns.signedPath('other.test'));
 });
+
+test('transfer lines are complete named.conf in both states', () => {
+  /* The no-peer branch once lost its trailing semicolon: every zone
+   * stanza became invalid, named-checkconf refused the whole file, and
+   * the transfer-off toggle could never complete (rollback saved the
+   * server, but the feature was stuck). Both states are pinned. */
+  const off = dns.transferLines(null);
+  assert.equal(off, 'allow-transfer { none; };');
+  assert.ok(off.endsWith(';'), 'the no-peer fragment must end with a semicolon');
+
+  const on = dns.transferLines('1.2.3.4');
+  assert.ok(on.includes('allow-transfer { 1.2.3.4; };'));
+  assert.ok(on.includes('also-notify { 1.2.3.4; };'));
+  for (const line of on.split('\n')) {
+    assert.ok(line.trim().endsWith(';'), `every line is a complete statement: ${line}`);
+  }
+
+  assert.equal(dns.transferLines('1.2.3.4; } evil'), off, 'an invalid peer falls back to no transfer');
+  assert.equal(dns.transferLines(''), off);
+});
