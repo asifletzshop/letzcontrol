@@ -99,7 +99,9 @@ test('the review flags the exposed state', () => {
     admins: ['admin'], coreUpdate: true, https: true,
     plugins: [
       { slug: 'wp-file-manager', version: '6.8', status: 'active', hasUpdate: true },
-      { slug: 'old', version: '1', status: 'inactive', hasUpdate: false }
+      { slug: 'old', version: '1', status: 'inactive', hasUpdate: false },
+      { slug: 'mu-always-loaded', status: 'must-use', hasUpdate: false },
+      { slug: 'object-cache', status: 'dropin', hasUpdate: false }
     ]
   });
   const codes = bad.map((f) => f.code);
@@ -107,6 +109,10 @@ test('the review flags the exposed state', () => {
     'alerts', 'sslAdmin', 'core', 'pluginUpdates', 'inactive']) {
     assert.ok(codes.includes(want), `missing finding: ${want}`);
   }
+  /* must-use and drop-in are always loaded - only the one plain inactive
+   * plugin counts as dormant */
+  const off = bad.find((f) => f.code === 'inactive');
+  assert.ok(off.label.startsWith('1 inactive'), off.label);
   assert.equal(bad.filter((f) => f.level === 'red').length, 2, 'file editor + exploited plugin');
   assert.ok(bad.every((f) => f.label && f.level), 'every finding carries a level and text');
 });
