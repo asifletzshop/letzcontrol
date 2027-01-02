@@ -41,7 +41,10 @@ window.DnsView = (() => {
       ui.el('button', { class: 'btn btn-primary', onclick: () => newZoneModal(root, me, data) }, '+ New DNS Zone'),
       ui.el('button', { class: 'btn', onclick: () => { view = { mode: 'lookup' }; load(root, me); } }, '🔍 Lookup'),
       ...(me && me.role === 'admin'
-        ? [ui.el('button', { class: 'btn', onclick: () => transferModal(root, me) }, '🔗 Transfers…')]
+        ? [
+          ui.el('button', { class: 'btn', onclick: () => transferModal(root, me) }, '🔗 Transfers…'),
+          ui.el('button', { class: 'btn', onclick: () => cloudflareModal(root, me) }, '☁ Cloudflare…')
+        ]
         : []),
       ui.el('span', { class: 'spacer' }),
       ui.el('button', { class: 'btn', onclick: () => load(root, me) }, '↻ Refresh')
@@ -303,6 +306,137 @@ window.DnsView = (() => {
         ? [ui.el('button', { class: 'btn', onclick: () => dnssecModal(root, me, zone) }, '🔏 DNSSEC')]
         : [])
     ));
+  }
+
+  /* ------------------------------------------------------ Cloudflare --- */
+  /* One modal, three states: token form -> zone list -> import report.
+   * The token is write-only (the form never gets it back) and "Forget
+   * token" is how it leaves the server. */
+  async function cloudflareModal(root, me) {
+    const body = ui.el('div', {}, ui.el('p', { class: 'text-dim', style: 'font-size:13px' }, 'Checking…'));
+    const m = ui.modal({ title: 'Import from Cloudflare', body });
+
+    const closeRow = () => ui.el('div', { class: 'modal-actions' },
+      ui.el('button', { class: 'btn', onclick: () => m.close() }, 'Close'));
+
+    const tokenForm = (note) => {
+      body.textContent = '';
+      body.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:13px;margin-top:0' },
+        'Paste a Cloudflare API token with Zone:Read and DNS:Read - My Profile → API Tokens → Create Token → ' +
+        'the "Edit zone DNS" template, with Zone.DNS set to Read. The token is stored on this server only and is never shown again.'));
+      if (note) body.appendChild(ui.el('div', { class: 'banner' }, note));
+      const inp = ui.el('input', { type: 'password', placeholder: 'Cloudflare API token', style: 'width:100%' });
+      const save = ui.el('button', { class: 'btn btn-primary', style: 'margin-top:8px' }, 'Save & list zones');
+      save.onclick = async () => {
+        save.disabled = true;
+        save.textContent = 'Checking with Cloudflare…';
+        try {
+          const r = await api.post('/dns/cloudflare/token', { token: inp.value.trim() });
+          if (r.error) throw new Error(r.error);
+          ui.toast(`Token accepted${r.zones != null ? ` - ${r.zones} zone(s) visible` : ''}`);
+          zoneList();
+        } catch (e) {
+          ui.toast(e.message, true);
+          save.disabled = false;
+          save.textContent = 'Save & list zones';
+        }
+      };
+      body.appendChild(ui.el('label', {}, 'API token', inp));
+      body.appendChild(save);
+      body.appendChild(closeRow());
+    };
+
+    const zoneList = async () => {
+      body.textContent = '';
+      body.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:13px;margin-top:0' }, 'Loading zones from Cloudflare…'));
+      let d;
+      try { d = await api.get('/dns/cloudflare/zones'); }
+      catch (e) { tokenForm(e.message); return; }
+      body.textContent = '';
+      if (!d.zones.length) {
+        body.appendChild(ui.el('p', { class: 'text-dim' }, 'This token can see no zones.'));
+      }
+      const picks = [];
+      const rows = d.zones.map((z) => {
+        const cb = ui.el('input', { type: 'checkbox' });
+        cb.disabled = !!z.inPanel;
+        if (z.inPanel) cb.title = 'Already in this panel';
+        picks.push({ z, cb });
+        return ui.el('label', { style: 'display:flex;gap:8px;align-items:center;padding:3px 0;cursor:pointer' },
+          cb,
+          ui.el('span', { class: 'mono', style: 'flex:1' }, z.name),
+          z.inPanel
+            ? ui.badge('already here', 'gray')
+            : ui.badge(z.status === 'active' ? 'active' : String(z.status || '?'), z.status === 'active' ? 'green' : 'yellow'));
+      });
+      if (rows.length) {
+        body.appendChild(ui.el('div', { style: 'max-height:260px;overflow:auto;margin-bottom:8px' }, ...rows));
+      }
+      const imp = ui.el('button', { class: 'btn btn-primary' }, 'Import selected');
+      imp.onclick = async () => {
+        const zoneIds = picks.filter((p) => p.cb.checked && !p.z.inPanel).map((p) => p.z.id);
+        if (!zoneIds.length) return ui.toast('Pick at least one zone that is not here yet', true);
+        imp.disabled = true;
+        imp.textContent = 'Importing…';
+        try {
+          const r = await api.post('/dns/cloudflare/import', { zoneIds });
+          if (r.error) throw new Error(r.error);
+          report(r.results);
+          load(root, me);
+        } catch (e) {
+          ui.toast(e.message, true);
+          imp.disabled = false;
+          imp.textContent = 'Import selected';
+        }
+      };
+      body.appendChild(ui.el('div', { class: 'toolbar', style: 'gap:8px' },
+        ui.el('button', { class: 'btn', onclick: () => tokenForm() }, '↻ Replace token'),
+        ui.el('button', {
+          class: 'btn btn-danger',
+          onclick: async () => {
+            if (!(await ui.confirmBox('Forget the Cloudflare token stored on this server?', { okText: 'Forget token' }))) return;
+            await api.post('/dns/cloudflare/token', { token: null }).catch(() => {});
+            ui.toast('Token forgotten');
+            tokenForm();
+          }
+        }, 'Forget token'),
+        imp));
+      body.appendChild(closeRow());
+    };
+
+    const report = (results) => {
+      body.textContent = '';
+      body.appendChild(ui.el('h3', {}, 'Import report'));
+      for (const r of results) {
+        const line = [];
+        if (r.error) {
+          line.push(ui.badge('failed', 'red'), ` ${r.domain || r.id}: ${r.error}`);
+        } else if (r.skipped) {
+          line.push(ui.badge('skipped', 'gray'), ` ${r.domain}: ${r.skipped}`);
+        } else {
+          line.push(ui.badge('imported', 'green'), ` ${r.domain} - ${r.added} record(s) added`);
+          if (r.proxied) {
+            line.push(ui.el('div', { class: 'text-dim', style: 'font-size:12px;margin-left:26px' },
+              `${r.proxied} record(s) were proxied through Cloudflare - imported as their origin addresses; ` +
+              'the proxy itself does not travel with the zone.'));
+          }
+          if (r.skipped && r.skipped.length) {
+            line.push(ui.el('div', { class: 'text-dim', style: 'font-size:12px;margin-left:26px' },
+              `Skipped ${r.skipped.length}: ` + r.skipped.slice(0, 6).join(' · ') + (r.skipped.length > 6 ? ' …' : '')));
+          }
+        }
+        body.appendChild(ui.el('div', { style: 'margin-bottom:8px;font-size:13px' }, ...line));
+      }
+      body.appendChild(ui.el('p', { class: 'text-dim', style: 'font-size:12px' },
+        'The starter @/www records that pointed at this server were replaced by Cloudflare\'s answers; ' +
+        'the zone\'s NS and ns1 glue stay.'));
+      body.appendChild(closeRow());
+    };
+
+    let st = null;
+    try { st = await api.get('/dns/cloudflare'); } catch (e) { tokenForm(e.message); return; }
+    if (st.tokenSet) zoneList();
+    else tokenForm();
   }
 
   /* ------------------------------------------------ secondary DNS --- */
